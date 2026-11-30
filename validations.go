@@ -7,11 +7,11 @@ import (
 )
 
 type beforeValidatable interface {
-	BeforeValidations(conn *Connection) error
+	BeforeValidations(*Connection) error
 }
 
 type validateable interface {
-	Validate(conn *Connection) (*validate.Errors, error)
+	Validate(*Connection) (*validate.Errors, error)
 }
 
 type modelIterableValidator func(*Model) (*validate.Errors, error)
@@ -29,7 +29,7 @@ func (m *Model) validate(c *Connection) (*validate.Errors, error) {
 }
 
 type validateCreateable interface {
-	ValidateCreate(conn *Connection) (*validate.Errors, error)
+	ValidateCreate(*Connection) (*validate.Errors, error)
 }
 
 func (m *Model) validateCreate(c *Connection) (*validate.Errors, error) {
@@ -81,7 +81,7 @@ func (m *Model) validateAndOnlyCreate(c *Connection) (*validate.Errors, error) {
 }
 
 type validateSaveable interface {
-	ValidateSave(conn *Connection) (*validate.Errors, error)
+	ValidateSave(*Connection) (*validate.Errors, error)
 }
 
 func (m *Model) validateSave(c *Connection) (*validate.Errors, error) {
@@ -105,7 +105,7 @@ func (m *Model) validateSave(c *Connection) (*validate.Errors, error) {
 }
 
 type validateUpdateable interface {
-	ValidateUpdate(conn *Connection) (*validate.Errors, error)
+	ValidateUpdate(*Connection) (*validate.Errors, error)
 }
 
 func (m *Model) validateUpdate(c *Connection) (*validate.Errors, error) {
@@ -131,7 +131,7 @@ func (m *Model) validateUpdate(c *Connection) (*validate.Errors, error) {
 func (m *Model) iterateAndValidate(fn modelIterableValidator) (*validate.Errors, error) {
 	v := reflect.Indirect(reflect.ValueOf(m.Value))
 	if v.Kind() == reflect.Slice || v.Kind() == reflect.Array {
-		for i := range v.Len() {
+		for i := 0; i < v.Len(); i++ {
 			val := v.Index(i)
 			newModel := NewModel(val.Addr().Interface(), m.ctx)
 			verrs, err := fn(newModel)

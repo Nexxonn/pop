@@ -1,8 +1,8 @@
 package pop
 
 import (
-	"slices"
 	"strings"
+	"sync"
 )
 
 // EagerMode type for all eager modes supported in pop.
@@ -35,8 +35,21 @@ func SetEagerMode(eagerMode EagerMode) {
 	loadingAssociationsStrategy = eagerMode
 }
 
-// AvailableDialects lists the available database dialects
+// AvailableDialects lists the available database dialects. When dialects may be
+// registered at runtime via RegisterDialect, use GetAvailableDialects instead of
+// reading this slice directly to avoid racing with the registration.
 var AvailableDialects []string
+
+// GetAvailableDialects returns a snapshot copy of the registered dialect names.
+// Unlike reading the exported AvailableDialects slice directly, this is safe to
+// call concurrently with RegisterDialect.
+func GetAvailableDialects() []string {
+	dialectsMu.RLock()
+	defer dialectsMu.RUnlock()
+	out := make([]string, len(AvailableDialects))
+	copy(out, AvailableDialects)
+	return out
+}
 
 var dialectSynonyms = make(map[string]string)
 
@@ -49,9 +62,21 @@ var finalizer = make(map[string]func(*ConnectionDetails))
 // map of connection creators
 var newConnection = make(map[string]func(*ConnectionDetails) (dialect, error))
 
+// dialectsMu guards the dialect registration maps above so that RegisterDialect
+// can be called safely alongside connection creation. Built-in dialects
+// populate the maps from init() which completes before any runtime read.
+var dialectsMu sync.RWMutex
+
 // DialectSupported checks support for the given database dialect
 func DialectSupported(d string) bool {
-	return slices.Contains(AvailableDialects, d)
+	dialectsMu.RLock()
+	defer dialectsMu.RUnlock()
+	for _, ad := range AvailableDialects {
+		if ad == d {
+			return true
+		}
+	}
+	return false
 }
 
 // CanonicalDialect checks if the given synonym (could be a valid dialect too)
@@ -62,7 +87,10 @@ func DialectSupported(d string) bool {
 // dialect so you need to check it with `DialectSupported()`.
 func CanonicalDialect(synonym string) string {
 	d := strings.ToLower(synonym)
-	if syn, ok := dialectSynonyms[d]; ok {
+	dialectsMu.RLock()
+	syn, ok := dialectSynonyms[d]
+	dialectsMu.RUnlock()
+	if ok {
 		d = syn
 	}
 	return d

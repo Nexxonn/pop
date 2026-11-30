@@ -3,7 +3,10 @@ on:
   push:
     branches:
       - main
+    tags:
+      - "*"
   pull_request:
+  merge_group:
 
 jobs:
   mysql-tests:
@@ -12,12 +15,11 @@ jobs:
     strategy:
       matrix:
         go-version:
-          - "1.26.x"
-          - "1.27.x"
+          - "1.25"
 
     services:
       mysql:
-        image: mysql:26.7.0@sha256:4b40b165f348c3a1d959a222bd6c7773503f202554fd140db3de74ed9136b7b8
+        image: mysql:8.1
         env:
           MYSQL_ROOT_PASSWORD: root#
         ports:
@@ -26,9 +28,9 @@ jobs:
         options: --health-cmd "mysqladmin ping -h localhost" --health-interval 5s --health-timeout 5s --health-retries 10
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Setup Go ${{ matrix.go-version }}
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: actions/checkout@v3
+      - name: Setup Go ${{ matrix.go }}
+        uses: actions/setup-go@v3
         with:
           go-version: ${{ matrix.go-version }}
 
@@ -43,7 +45,7 @@ jobs:
           SODA_DIALECT: "mysql"
           MYSQL_PORT: 3307
         run: |
-          go build -v -tags sqlite -o tsoda ./soda
+          go build -v -o tsoda ./soda
           ./tsoda drop -e $SODA_DIALECT -p ./testdata/migrations
           ./tsoda create -e $SODA_DIALECT -p ./testdata/migrations
           ./tsoda migrate -e $SODA_DIALECT -p ./testdata/migrations
@@ -53,7 +55,7 @@ jobs:
           SODA_DIALECT: "mysql"
           MYSQL_PORT: 3307
         run: |
-          go test -tags sqlite -race -cover ./...
+          go test -race -cover ./...
 
   pg-tests:
     name: PostgreSQL tests - Go v${{ matrix.go-version }}
@@ -61,12 +63,11 @@ jobs:
     strategy:
       matrix:
         go-version:
-          - "1.26.x"
-          - "1.27.x"
+          - "1.25"
 
     services:
       postgres:
-        image: postgres:18.6@sha256:4ef4dbc939d61acea57712655ddb4b4ab27419c913f94cca0cd57cb3ea3c2280
+        image: postgres:17
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres#
@@ -74,12 +75,12 @@ jobs:
         ports:
           - 5433:5432
         # needed because the postgres container does not provide a healthcheck
-        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+        options: --health-cmd "pg_isready -d postgres -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Setup Go ${{ matrix.go-version }}
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: actions/checkout@v3
+      - name: Setup Go ${{ matrix.go }}
+        uses: actions/setup-go@v3
         with:
           go-version: ${{ matrix.go-version }}
 
@@ -88,7 +89,7 @@ jobs:
           SODA_DIALECT: "postgres"
           POSTGRESQL_URL: "postgres://postgres:postgres%23@127.0.0.1:${{ job.services.postgres.ports[5432] }}/pop_test?sslmode=disable"
         run: |
-          go build -v -tags sqlite -o tsoda ./soda
+          go build -o tsoda ./soda
           ./tsoda drop -e $SODA_DIALECT -p ./testdata/migrations
           ./tsoda create -e $SODA_DIALECT -p ./testdata/migrations
           ./tsoda migrate -e $SODA_DIALECT -p ./testdata/migrations
@@ -98,7 +99,7 @@ jobs:
           SODA_DIALECT: "postgres"
           POSTGRESQL_URL: "postgres://postgres:postgres%23@127.0.0.1:${{ job.services.postgres.ports[5432] }}/pop_test?sslmode=disable"
         run: |
-          go test -tags sqlite -race -cover ./...
+          go test -race -cover ./...
 
   crdbssl-tests:
     name: Cockroach SSL tests - Go v${{ matrix.go-version }}
@@ -106,13 +107,12 @@ jobs:
     strategy:
       matrix:
         go-version:
-          - "1.26.x"
-          - "1.27.x"
+          - "1.25"
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Setup Go ${{ matrix.go-version }}
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: actions/checkout@v3
+      - name: Setup Go ${{ matrix.go }}
+        uses: actions/setup-go@v3
         with:
           go-version: ${{ matrix.go-version }}
 
@@ -120,8 +120,8 @@ jobs:
         run: |
           mkdir -p crdb/certs
           pushd crdb
-          wget -qO- https://binaries.cockroachdb.com/cockroach-v26.1.0.linux-amd64.tgz | tar -xz
-          mv cockroach-v26.1.0.linux-amd64/* .
+          wget -qO- https://binaries.cockroachdb.com/cockroach-v25.3.1.linux-amd64.tgz | tar -xz
+          mv cockroach-v25.3.1.linux-amd64/* .
           ln -s `pwd`/cockroach /usr/local/bin/
           cockroach version
           ./cockroach cert create-ca --certs-dir certs --ca-key key
@@ -134,7 +134,7 @@ jobs:
         env:
           SODA_DIALECT: "cockroach_ssl"
         run: |
-          go build -v -tags sqlite -o tsoda ./soda
+          go build -v -o tsoda ./soda
           ./tsoda drop -e $SODA_DIALECT -p ./testdata/migrations
           ./tsoda create -e $SODA_DIALECT -p ./testdata/migrations
           ./tsoda migrate -e $SODA_DIALECT -p ./testdata/migrations
@@ -143,7 +143,7 @@ jobs:
         env:
           SODA_DIALECT: "cockroach_ssl"
         run: |
-          go test -tags sqlite -race -cover ./...
+          go test -race -cover ./...
 
   crdb-tests:
     name: Cockroach tests
@@ -151,13 +151,12 @@ jobs:
     strategy:
       matrix:
         go-version:
-          - "1.26.x"
-          - "1.27.x"
+          - "1.25"
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Setup Go ${{ matrix.go-version }}
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: actions/checkout@v3
+      - name: Setup Go ${{ matrix.go }}
+        uses: actions/setup-go@v3
         with:
           go-version: ${{ matrix.go-version }}
 
@@ -165,8 +164,8 @@ jobs:
         run: |
           mkdir -p crdb
           pushd crdb
-          wget -qO- https://binaries.cockroachdb.com/cockroach-v26.1.0.linux-amd64.tgz | tar -xz
-          mv cockroach-v26.1.0.linux-amd64/* .
+          wget -qO- https://binaries.cockroachdb.com/cockroach-v25.3.1.linux-amd64.tgz | tar -xz
+          mv cockroach-v25.3.1.linux-amd64/* .
           ln -s `pwd`/cockroach /usr/local/bin/
           ./cockroach start-single-node --insecure --background
           popd
@@ -176,7 +175,7 @@ jobs:
           SODA_DIALECT: "cockroach"
           COCKROACH_PORT: 26257
         run: |
-          go build -v -tags sqlite -o tsoda ./soda
+          go build -v -o tsoda ./soda
           ./tsoda drop -e $SODA_DIALECT -p ./testdata/migrations
           ./tsoda create -e $SODA_DIALECT -p ./testdata/migrations
           ./tsoda migrate -e $SODA_DIALECT -p ./testdata/migrations
@@ -186,7 +185,7 @@ jobs:
           SODA_DIALECT: "cockroach"
           COCKROACH_PORT: 26257
         run: |
-          go test -tags sqlite -race -cover ./...
+          go test -race -cover ./...
 
   sqlite-tests:
     name: SQLite tests ${{ matrix.os }} - Go v${{ matrix.go-version }}
@@ -194,17 +193,16 @@ jobs:
     strategy:
       matrix:
         go-version:
-          - "1.26.x"
-          - "1.27.x"
+          - "1.25"
         os:
           - "macos-latest"
           - "windows-latest"
           - "ubuntu-latest"
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Setup Go ${{ matrix.go-version }}
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: actions/checkout@v3
+      - name: Setup Go ${{ matrix.go }}
+        uses: actions/setup-go@v3
         with:
           go-version: ${{ matrix.go-version }}
 
@@ -212,7 +210,7 @@ jobs:
         env:
           SODA_DIALECT: "sqlite"
         run: |
-          go build -v -tags sqlite -o tsoda ./soda
+          go build -v -o tsoda ./soda
           ./tsoda drop -e $SODA_DIALECT -p ./testdata/migrations
           ./tsoda create -e $SODA_DIALECT -p ./testdata/migrations
           ./tsoda migrate -e $SODA_DIALECT -p ./testdata/migrations
@@ -223,30 +221,11 @@ jobs:
         env:
           SODA_DIALECT: "sqlite"
         run: |
-          go test -tags sqlite -race -cover ./...
+          go test -race -cover ./...
 
       - name: Short Test
         if: ${{ matrix.os == 'windows-latest' }}
         env:
           SODA_DIALECT: "sqlite"
         run: |
-          choco install sqlite
-          go test -tags sqlite ./...
-
-  tests-complete:
-    # run regardless of status of previous jobs
-    if: always()
-    name: Tests complete
-    runs-on: ubuntu-latest
-    needs:
-      - mysql-tests
-      - pg-tests
-      - crdbssl-tests
-      - crdb-tests
-      - sqlite-tests
-    steps:
-      - name: Fail if any required job did not succeed
-        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
-        run: exit 1
-      - name: All tests passed
-        run: echo "All tests passed!"
+          go test ./...

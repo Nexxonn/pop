@@ -7,7 +7,7 @@ import (
 
 type clause struct {
 	Fragment  string
-	Arguments []any
+	Arguments []interface{}
 }
 
 type clauses []clause
@@ -20,11 +20,11 @@ func (c clauses) Join(sep string) string {
 	return strings.Join(out, sep)
 }
 
-func (c clauses) Args() (args []any) {
+func (c clauses) Args() (args []interface{}) {
 	for _, clause := range c {
 		args = append(args, clause.Arguments...)
 	}
-	return args
+	return
 }
 
 type fromClause struct {

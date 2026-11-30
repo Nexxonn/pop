@@ -3,64 +3,66 @@ package pop
 import (
 	"context"
 	"database/sql"
-
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jmoiron/sqlx"
 )
 
 // Store is an interface that must be implemented in order for Pop
 // to be able to use the value as a way of talking to a datastore.
 type store interface {
-	Select(dest any, query string, args ...any) error
-	Get(dest any, query string, args ...any) error
-	NamedExec(query string, arg any) (sql.Result, error)
-	NamedQuery(query string, arg any) (*sqlx.Rows, error)
-	Exec(query string, args ...any) (sql.Result, error)
-	PrepareNamed(query string) (*sqlx.NamedStmt, error)
+	Select(interface{}, string, ...interface{}) error
+	Get(interface{}, string, ...interface{}) error
+	NamedExec(string, interface{}) (sql.Result, error)
+	NamedQuery(query string, arg interface{}) (*sqlx.Rows, error)
+	Exec(string, ...interface{}) (sql.Result, error)
+	PrepareNamed(string) (*sqlx.NamedStmt, error)
 	Transaction() (*Tx, error)
 	Rollback() error
 	Commit() error
 	Close() error
 
+	SQLDB() *sql.DB
+	PGXPool() *pgxpool.Pool
+
 	// Context versions to wrap with contextStore
-	SelectContext(ctx context.Context, dest any, query string, args ...any) error
-	GetContext(ctx context.Context, dest any, query string, args ...any) error
-	NamedExecContext(ctx context.Context, query string, arg any) (sql.Result, error)
-	NamedQueryContext(ctx context.Context, query string, arg any) (*sqlx.Rows, error)
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-	PrepareNamedContext(ctx context.Context, query string) (*sqlx.NamedStmt, error)
-	TransactionContext(ctx context.Context) (*Tx, error)
-	TransactionContextOptions(ctx context.Context, opts *sql.TxOptions) (*Tx, error)
+	PingContext(context.Context) error
+	SelectContext(context.Context, interface{}, string, ...interface{}) error
+	GetContext(context.Context, interface{}, string, ...interface{}) error
+	NamedExecContext(context.Context, string, interface{}) (sql.Result, error)
+	NamedQueryContext(ctx context.Context, query string, arg interface{}) (*sqlx.Rows, error)
+	ExecContext(context.Context, string, ...interface{}) (sql.Result, error)
+	PrepareNamedContext(context.Context, string) (*sqlx.NamedStmt, error)
+	TransactionContext(context.Context) (*Tx, error)
+	TransactionContextOptions(context.Context, *sql.TxOptions) (*Tx, error)
 }
 
 // ContextStore wraps a store with a Context, so passes it with the functions that don't take it.
 type contextStore struct {
 	store
-
 	ctx context.Context
 }
 
+func (s contextStore) PingContext(context.Context) error {
+	return s.store.PingContext(s.ctx)
+}
+
 func (s contextStore) Transaction() (*Tx, error) {
-	return s.TransactionContext(s.ctx)
+	return s.store.TransactionContext(s.ctx)
 }
-
-func (s contextStore) Select(dest any, query string, args ...any) error {
-	return s.SelectContext(s.ctx, dest, query, args...)
+func (s contextStore) Select(dest interface{}, query string, args ...interface{}) error {
+	return s.store.SelectContext(s.ctx, dest, query, args...)
 }
-
-func (s contextStore) Get(dest any, query string, args ...any) error {
-	return s.GetContext(s.ctx, dest, query, args...)
+func (s contextStore) Get(dest interface{}, query string, args ...interface{}) error {
+	return s.store.GetContext(s.ctx, dest, query, args...)
 }
-
-func (s contextStore) NamedExec(query string, arg any) (sql.Result, error) {
-	return s.NamedExecContext(s.ctx, query, arg)
+func (s contextStore) NamedExec(query string, arg interface{}) (sql.Result, error) {
+	return s.store.NamedExecContext(s.ctx, query, arg)
 }
-
-func (s contextStore) Exec(query string, args ...any) (sql.Result, error) {
-	return s.ExecContext(s.ctx, query, args...)
+func (s contextStore) Exec(query string, args ...interface{}) (sql.Result, error) {
+	return s.store.ExecContext(s.ctx, query, args...)
 }
-
 func (s contextStore) PrepareNamed(query string) (*sqlx.NamedStmt, error) {
-	return s.PrepareNamedContext(s.ctx, query)
+	return s.store.PrepareNamedContext(s.ctx, query)
 }
 
 func (s contextStore) Context() context.Context {

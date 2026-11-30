@@ -1,7 +1,6 @@
 package pop
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"net/url"
@@ -11,9 +10,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/luna-duclos/instrumentedsql"
-
-	"github.com/gobuffalo/pop/v6/logging"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/nexxonn/pop/v6/internal/defaults"
+	"github.com/nexxonn/pop/v6/logging"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // ConnectionDetails stores the data needed to connect to a datasource
@@ -54,21 +54,15 @@ type ConnectionDetails struct {
 	optionsLock *sync.Mutex
 	// Query string encoded options from URL. Example: "sslmode=disable"
 	RawOptions string
-	// UseInstrumentedDriver if set to true uses a wrapper for the underlying driver which exposes tracing
-	// information in the Open Tracing, Open Census, Google, and AWS Xray format. This is useful when using
-	// tracing with Jaeger, DataDog, Zipkin, or other tracing software.
-	UseInstrumentedDriver bool
-	// InstrumentedDriverOptions sets the options for the instrumented driver. These options are empty by default
-	// meaning that instrumentation is disabled.
-	//
-	// For more information check out the docs at https://github.com/luna-duclos/instrumentedsql. If you use Open
-	// Tracing, these options could looks as follows:
-	//
-	//		InstrumentedDriverOptions: []instrumentedsql.Opt{instrumentedsql.WithTracer(opentracing.NewTracer(true))}
-	//
-	// It is also recommended to include `instrumentedsql.WithOmitArgs()` which prevents SQL arguments (e.g. passwords)
-	// from being traced or logged.
-	InstrumentedDriverOptions []instrumentedsql.Opt
+	// TracerProvider is the OpenTelemetry tracer provider to use for tracing SQL calls.
+	TracerProvider trace.TracerProvider
+	// AllowMinPool enables min pool enforcement.
+	AllowMinPool bool
+	// PGXPoolConfigModifier, if set, is called with the configuration parsed
+	// from the URL before the pgxpool connection pool is created, for example
+	// to install a pgxpool.AcquireTracer. It is only called when the pgxpool
+	// connection pool is used (see AllowMinPool).
+	PGXPoolConfigModifier func(*pgxpool.Config)
 }
 
 var dialectX = regexp.MustCompile(`\S+://`)
@@ -97,13 +91,13 @@ func (cd *ConnectionDetails) withURL() error {
 	// warning message is required to prevent confusion
 	// even though this behavior was documented.
 	if cd.Database+cd.Host+cd.Port+cd.User+cd.Password != "" {
-		log(
-			logging.Warn,
-			"One or more of connection details are specified in database.yml. Override them with values in URL.",
-		)
+		log(logging.Warn, "One or more of connection details are specified in database.yml. Override them with values in URL.")
 	}
 
-	if up, ok := urlParser[cd.Dialect]; ok {
+	dialectsMu.RLock()
+	up, ok := urlParser[cd.Dialect]
+	dialectsMu.RUnlock()
+	if ok {
 		return up(cd)
 	}
 
@@ -114,15 +108,17 @@ func (cd *ConnectionDetails) withURL() error {
 	}
 	cd.Database = strings.TrimPrefix(u.Path, "/")
 
-	hp := strings.Split(u.Host, ":")
-	cd.Host = hp[0]
-	if len(hp) > 1 {
-		cd.Port = hp[1]
+	cd.Host = u.Hostname()
+	if u.Port() != "" {
+		cd.Port = u.Port()
 	}
 
 	if u.User != nil {
 		cd.User = u.User.Username()
 		cd.Password, _ = u.User.Password()
+	}
+	for k, v := range u.Query() {
+		cd.setOption(k, v[0])
 	}
 	cd.RawOptions = u.RawQuery
 
@@ -145,7 +141,10 @@ func (cd *ConnectionDetails) Finalize() error {
 		}
 	}
 
-	if fin, ok := finalizer[cd.Dialect]; ok {
+	dialectsMu.RLock()
+	fin, ok := finalizer[cd.Dialect]
+	dialectsMu.RUnlock()
+	if ok {
 		fin(cd)
 	}
 
@@ -160,7 +159,7 @@ func (cd *ConnectionDetails) Finalize() error {
 
 // RetrySleep returns the amount of time to wait between two connection retries
 func (cd *ConnectionDetails) RetrySleep() time.Duration {
-	d, err := time.ParseDuration(cmp.Or(cd.Options["retry_sleep"], "1ms"))
+	d, err := time.ParseDuration(defaults.String(cd.Options["retry_sleep"], "1ms"))
 	if err != nil {
 		return 1 * time.Millisecond
 	}
@@ -169,7 +168,7 @@ func (cd *ConnectionDetails) RetrySleep() time.Duration {
 
 // RetryLimit returns the maximum number of accepted connection retries
 func (cd *ConnectionDetails) RetryLimit() int {
-	i, err := strconv.Atoi(cmp.Or(cd.Options["retry_limit"], "1000"))
+	i, err := strconv.Atoi(defaults.String(cd.Options["retry_limit"], "1000"))
 	if err != nil {
 		return 100
 	}
@@ -178,7 +177,7 @@ func (cd *ConnectionDetails) RetryLimit() int {
 
 // MigrationTableName returns the name of the table to track migrations
 func (cd *ConnectionDetails) MigrationTableName() string {
-	return cmp.Or(cd.Options["migration_table_name"], "schema_migration")
+	return defaults.String(cd.Options["migration_table_name"], "schema_migration")
 }
 
 // OptionsString returns URL parameter encoded string from options.
@@ -203,14 +202,14 @@ func (cd *ConnectionDetails) option(k string) string {
 	if cd.Options == nil {
 		return ""
 	}
-	return cmp.Or(cd.Options[k], "")
+	return defaults.String(cd.Options[k], "")
 }
 
 // setOptionWithDefault stores given value v in ConnectionDetails.Options
 // with key k. If v is empty string, it stores def instead.
 // It uses locking mechanism to make the operation safe.
 func (cd *ConnectionDetails) setOptionWithDefault(k, v, def string) {
-	cd.setOption(k, cmp.Or(v, def))
+	cd.setOption(k, defaults.String(v, def))
 }
 
 // setOption stores given value v in ConnectionDetails.Options with key k.

@@ -1,21 +1,19 @@
 package pop
 
 import (
-	"errors"
 	"fmt"
 	"reflect"
 	"time"
 
 	"github.com/gobuffalo/validate/v3"
 	"github.com/gofrs/uuid"
-
-	"github.com/gobuffalo/pop/v6/associations"
-	"github.com/gobuffalo/pop/v6/columns"
-	"github.com/gobuffalo/pop/v6/logging"
+	"github.com/nexxonn/pop/v6/associations"
+	"github.com/nexxonn/pop/v6/columns"
+	"github.com/nexxonn/pop/v6/logging"
 )
 
 // Reload fetch fresh data for a given model, using its ID.
-func (c *Connection) Reload(model any) error {
+func (c *Connection) Reload(model interface{}) error {
 	sm := NewModel(model, c.Context())
 	return sm.iterate(func(m *Model) error {
 		return c.Find(m.Value, m.ID())
@@ -29,7 +27,7 @@ func (q *Query) Exec() error {
 	return q.Connection.timeFunc("Exec", func() error {
 		sql, args := q.ToSQL(nil)
 		if sql == "" {
-			return errors.New("empty query")
+			return fmt.Errorf("empty query")
 		}
 
 		txlog(logging.SQL, q.Connection, sql, args...)
@@ -45,7 +43,7 @@ func (q *Query) ExecWithCount() (int, error) {
 	return int(count), q.Connection.timeFunc("Exec", func() error {
 		sql, args := q.ToSQL(nil)
 		if sql == "" {
-			return errors.New("empty query")
+			return fmt.Errorf("empty query")
 		}
 
 		txlog(logging.SQL, q.Connection, sql, args...)
@@ -63,7 +61,7 @@ func (q *Query) ExecWithCount() (int, error) {
 // if the validation succeed, excluding the given columns.
 //
 // If model is a slice, each item of the slice is validated then saved in the database.
-func (c *Connection) ValidateAndSave(model any, excludeColumns ...string) (*validate.Errors, error) {
+func (c *Connection) ValidateAndSave(model interface{}, excludeColumns ...string) (*validate.Errors, error) {
 	sm := NewModel(model, c.Context())
 	if err := sm.beforeValidate(c); err != nil {
 		return nil, err
@@ -81,7 +79,7 @@ func (c *Connection) ValidateAndSave(model any, excludeColumns ...string) (*vali
 var emptyUUID = uuid.Nil.String()
 
 // IsZeroOfUnderlyingType will check if the value of anything is the equal to the Zero value of that type.
-func IsZeroOfUnderlyingType(x any) bool {
+func IsZeroOfUnderlyingType(x interface{}) bool {
 	return reflect.DeepEqual(x, reflect.Zero(reflect.TypeOf(x)).Interface())
 }
 
@@ -89,7 +87,7 @@ func IsZeroOfUnderlyingType(x any) bool {
 // or issues an Update otherwise.
 //
 // If model is a slice, each item of the slice is saved in the database.
-func (c *Connection) Save(model any, excludeColumns ...string) error {
+func (c *Connection) Save(model interface{}, excludeColumns ...string) error {
 	sm := NewModel(model, c.Context())
 	return sm.iterate(func(m *Model) error {
 		id, err := m.fieldByName("ID")
@@ -107,7 +105,7 @@ func (c *Connection) Save(model any, excludeColumns ...string) error {
 // if the validation succeed, excluding the given columns.
 //
 // If model is a slice, each item of the slice is validated then created in the database.
-func (c *Connection) ValidateAndCreate(model any, excludeColumns ...string) (*validate.Errors, error) {
+func (c *Connection) ValidateAndCreate(model interface{}, excludeColumns ...string) (*validate.Errors, error) {
 	sm := NewModel(model, c.Context())
 
 	isEager := c.eager
@@ -124,55 +122,51 @@ func (c *Connection) ValidateAndCreate(model any, excludeColumns ...string) (*va
 		return verrs, nil
 	}
 
-	if !c.eager {
-		c.eager = isEager
-		c.eagerFields = hasEagerFields
-		return verrs, c.Create(model, excludeColumns...)
-	}
-
-	asos, err := associations.ForStruct(model, c.eagerFields...)
-	if err != nil {
-		return verrs, fmt.Errorf("could not retrieve associations: %w", err)
-	}
-
-	if len(asos) == 0 {
-		log(logging.Debug, "no associations found for given struct, disable eager mode")
-		c.disableEager()
-		return verrs, c.Create(model, excludeColumns...)
-	}
-
-	before := asos.AssociationsBeforeCreatable()
-	for index := range before {
-		i := before[index].BeforeInterface()
-		if i == nil {
-			continue
+	if c.eager {
+		asos, err := associations.ForStruct(model, c.eagerFields...)
+		if err != nil {
+			return verrs, fmt.Errorf("could not retrieve associations: %w", err)
 		}
 
-		sm := NewModel(i, c.Context())
-		verrs, err := sm.validateAndOnlyCreate(c)
+		if len(asos) == 0 {
+			log(logging.Debug, "no associations found for given struct, disable eager mode")
+			c.disableEager()
+			return verrs, c.Create(model, excludeColumns...)
+		}
+
+		before := asos.AssociationsBeforeCreatable()
+		for index := range before {
+			i := before[index].BeforeInterface()
+			if i == nil {
+				continue
+			}
+
+			sm := NewModel(i, c.Context())
+			verrs, err := sm.validateAndOnlyCreate(c)
+			if err != nil || verrs.HasAny() {
+				return verrs, err
+			}
+		}
+
+		after := asos.AssociationsAfterCreatable()
+		for index := range after {
+			i := after[index].AfterInterface()
+			if i == nil {
+				continue
+			}
+
+			sm := NewModel(i, c.Context())
+			verrs, err := sm.validateAndOnlyCreate(c)
+			if err != nil || verrs.HasAny() {
+				return verrs, err
+			}
+		}
+
+		sm := NewModel(model, c.Context())
+		verrs, err = sm.validateCreate(c)
 		if err != nil || verrs.HasAny() {
 			return verrs, err
 		}
-	}
-
-	after := asos.AssociationsAfterCreatable()
-	for index := range after {
-		i := after[index].AfterInterface()
-		if i == nil {
-			continue
-		}
-
-		sm := NewModel(i, c.Context())
-		verrs, err := sm.validateAndOnlyCreate(c)
-		if err != nil || verrs.HasAny() {
-			return verrs, err
-		}
-	}
-
-	sm = NewModel(model, c.Context())
-	verrs, err = sm.validateCreate(c)
-	if err != nil || verrs.HasAny() {
-		return verrs, err
 	}
 
 	c.eager = isEager
@@ -188,15 +182,15 @@ func (c *Connection) ValidateAndCreate(model any, excludeColumns ...string) (*va
 // Create support two modes:
 // * Flat (default): Associate existing nested objects only. NO creation or update of nested objects.
 // * Eager: Associate existing nested objects and create non-existent objects. NO change to existing objects.
-func (c *Connection) Create(model any, excludeColumns ...string) error {
-	isEager := c.eager
+func (c *Connection) Create(model interface{}, excludeColumns ...string) error {
+	var isEager = c.eager
 
 	c.disableEager()
 
 	sm := NewModel(model, c.Context())
 	return sm.iterate(func(m *Model) error {
 		return c.timeFunc("Create", func() error {
-			localIsEager := isEager
+			var localIsEager = isEager
 			asos, err := associations.ForStruct(m.Value, c.eagerFields...)
 			if err != nil {
 				return fmt.Errorf("could not retrieve associations: %w", err)
@@ -216,10 +210,37 @@ func (c *Connection) Create(model any, excludeColumns ...string) error {
 			}
 
 			processAssoc := len(asos) > 0
+
 			if processAssoc {
-				err := c.createMissingBeforeAssociations(asos, localIsEager)
-				if err != nil {
-					return err
+				before := asos.AssociationsBeforeCreatable()
+				for index := range before {
+					i := before[index].BeforeInterface()
+					if i == nil {
+						continue
+					}
+
+					if localIsEager {
+						sm := NewModel(i, c.Context())
+						err = sm.iterate(func(m *Model) error {
+							id, err := m.fieldByName("ID")
+							if err != nil {
+								return err
+							}
+							if IsZeroOfUnderlyingType(id.Interface()) {
+								return c.Create(m.Value)
+							}
+							return nil
+						})
+
+						if err != nil {
+							return err
+						}
+					}
+
+					err = before[index].BeforeSetup()
+					if err != nil {
+						return err
+					}
 				}
 			}
 
@@ -239,9 +260,59 @@ func (c *Connection) Create(model any, excludeColumns ...string) error {
 			}
 
 			if processAssoc {
-				err := c.processAfterCreateAssociations(asos, localIsEager)
-				if err != nil {
-					return err
+				after := asos.AssociationsAfterCreatable()
+				for index := range after {
+					if localIsEager {
+						err = after[index].AfterSetup()
+						if err != nil {
+							return err
+						}
+
+						i := after[index].AfterInterface()
+						if i == nil {
+							continue
+						}
+
+						sm := NewModel(i, c.Context())
+						err = sm.iterate(func(m *Model) error {
+							fbn, err := m.fieldByName("ID")
+							if err != nil {
+								return err
+							}
+							id := fbn.Interface()
+							if IsZeroOfUnderlyingType(id) {
+								return c.Create(m.Value)
+							}
+
+							exists, errE := Q(c).Where(m.WhereID(), id).Exists(i)
+							if errE != nil || !exists {
+								return c.Create(m.Value)
+							}
+							return nil
+						})
+
+						if err != nil {
+							return err
+						}
+					}
+					stm := after[index].AfterProcess()
+					if c.TX != nil && !stm.Empty() {
+						err := c.RawQuery(c.Dialect.TranslateSQL(stm.Statement), stm.Args...).Exec()
+						if err != nil {
+							return err
+						}
+					}
+				}
+
+				stms := asos.AssociationsCreatableStatement()
+				for index := range stms {
+					statements := stms[index].Statements()
+					for _, stm := range statements {
+						err := c.RawQuery(c.Dialect.TranslateSQL(stm.Statement), stm.Args...).Exec()
+						if err != nil {
+							return err
+						}
+					}
 				}
 			}
 
@@ -254,105 +325,11 @@ func (c *Connection) Create(model any, excludeColumns ...string) error {
 	})
 }
 
-func (c *Connection) processAfterCreateAssociations(asos associations.Associations, localIsEager bool) error {
-	after := asos.AssociationsAfterCreatable()
-	for index := range after {
-		if localIsEager {
-			err := after[index].AfterSetup()
-			if err != nil {
-				return err
-			}
-
-			i := after[index].AfterInterface()
-			if i == nil {
-				continue
-			}
-
-			err = c.eagerCreate(i)
-			if err != nil {
-				return err
-			}
-		}
-		stm := after[index].AfterProcess()
-		if c.TX != nil && !stm.Empty() {
-			err := c.RawQuery(c.Dialect.TranslateSQL(stm.Statement), stm.Args...).Exec()
-			if err != nil {
-				return err
-			}
-		}
-	}
-
-	stms := asos.AssociationsCreatableStatement()
-	for index := range stms {
-		statements := stms[index].Statements()
-		for _, stm := range statements {
-			err := c.RawQuery(c.Dialect.TranslateSQL(stm.Statement), stm.Args...).Exec()
-			if err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func (c *Connection) eagerCreate(i any) error {
-	sm := NewModel(i, c.Context())
-	return sm.iterate(func(m *Model) error {
-		fbn, err := m.fieldByName("ID")
-		if err != nil {
-			return err
-		}
-		id := fbn.Interface()
-		if IsZeroOfUnderlyingType(id) {
-			return c.Create(m.Value)
-		}
-
-		exists, errE := Q(c).Where(m.WhereID(), id).Exists(i)
-		if errE != nil || !exists {
-			return c.Create(m.Value)
-		}
-		return nil
-	})
-}
-
-func (c *Connection) createMissingBeforeAssociations(asos associations.Associations, localIsEager bool) error {
-	before := asos.AssociationsBeforeCreatable()
-	for index := range before {
-		i := before[index].BeforeInterface()
-		if i == nil {
-			continue
-		}
-
-		if localIsEager {
-			sm := NewModel(i, c.Context())
-			err := sm.iterate(func(m *Model) error {
-				id, err := m.fieldByName("ID")
-				if err != nil {
-					return err
-				}
-				if IsZeroOfUnderlyingType(id.Interface()) {
-					return c.Create(m.Value)
-				}
-				return nil
-			})
-			if err != nil {
-				return err
-			}
-		}
-
-		err := before[index].BeforeSetup()
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // ValidateAndUpdate applies validation rules on the given entry, then update it
 // if the validation succeed, excluding the given columns.
 //
 // If model is a slice, each item of the slice is validated then updated in the database.
-func (c *Connection) ValidateAndUpdate(model any, excludeColumns ...string) (*validate.Errors, error) {
+func (c *Connection) ValidateAndUpdate(model interface{}, excludeColumns ...string) (*validate.Errors, error) {
 	sm := NewModel(model, c.Context())
 	if err := sm.beforeValidate(c); err != nil {
 		return nil, err
@@ -371,7 +348,7 @@ func (c *Connection) ValidateAndUpdate(model any, excludeColumns ...string) (*va
 // It updates the `updated_at` column automatically.
 //
 // If model is a slice, each item of the slice is updated in the database.
-func (c *Connection) Update(model any, excludeColumns ...string) error {
+func (c *Connection) Update(model interface{}, excludeColumns ...string) error {
 	sm := NewModel(model, c.Context())
 	return sm.iterate(func(m *Model) error {
 		return c.timeFunc("Update", func() error {
@@ -417,7 +394,7 @@ func (c *Connection) Update(model any, excludeColumns ...string) error {
 //
 // Calling UpdateQuery with no columnNames will result in only the UpdatedAt
 // column being updated.
-func (q *Query) UpdateQuery(model any, columnNames ...string) (int64, error) {
+func (q *Query) UpdateQuery(model interface{}, columnNames ...string) (int64, error) {
 	sm := NewModel(model, q.Connection.Context())
 	modelKind := reflect.TypeOf(reflect.Indirect(reflect.ValueOf(model))).Kind()
 	if modelKind != reflect.Struct {
@@ -441,7 +418,7 @@ func (q *Query) UpdateQuery(model any, columnNames ...string) (int64, error) {
 // It updates the `updated_at` column automatically if you include `updated_at` in columnNames.
 //
 // If model is a slice, each item of the slice is updated in the database.
-func (c *Connection) UpdateColumns(model any, columnNames ...string) error {
+func (c *Connection) UpdateColumns(model interface{}, columnNames ...string) error {
 	sm := NewModel(model, c.Context())
 	return sm.iterate(func(m *Model) error {
 		return c.timeFunc("Update", func() error {
@@ -484,7 +461,7 @@ func (c *Connection) UpdateColumns(model any, columnNames ...string) error {
 // Destroy deletes a given entry from the database.
 //
 // If model is a slice, each item of the slice is deleted from the database.
-func (c *Connection) Destroy(model any) error {
+func (c *Connection) Destroy(model interface{}) error {
 	sm := NewModel(model, c.Context())
 	return sm.iterate(func(m *Model) error {
 		return c.timeFunc("Destroy", func() error {
@@ -502,8 +479,7 @@ func (c *Connection) Destroy(model any) error {
 	})
 }
 
-// Delete deletes all rows matched by the query.
-func (q *Query) Delete(model any) error {
+func (q *Query) Delete(model interface{}) error {
 	q.Operation = Delete
 
 	return q.Connection.timeFunc("Delete", func() error {

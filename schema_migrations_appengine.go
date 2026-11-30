@@ -1,4 +1,5 @@
 //go:build appengine
+// +build appengine
 
 package pop
 
@@ -11,7 +12,7 @@ func newSchemaMigrations(name string) fizz.Table {
 			{
 				Name:    "version",
 				ColType: "string",
-				Options: map[string]any{
+				Options: map[string]interface{}{
 					"size": 14, // len(YYYYMMDDhhmmss)
 				},
 			},

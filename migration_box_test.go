@@ -4,24 +4,19 @@ import (
 	"os"
 	"testing"
 
+	"github.com/nexxonn/pop/v6/logging"
 	"github.com/stretchr/testify/require"
-
-	"github.com/gobuffalo/pop/v6/logging"
 )
 
 type logEntry struct {
 	lvl  logging.Level
 	s    string
-	args []any
+	args []interface{}
 }
 
-func setNewTestLogger(tb testing.TB) *[]logEntry {
+func setNewTestLogger() *[]logEntry {
 	var logs []logEntry
-	oldLog := log
-	tb.Cleanup(func() {
-		log = oldLog
-	})
-	log = func(lvl logging.Level, s string, args ...any) {
+	log = func(lvl logging.Level, s string, args ...interface{}) {
 		logs = append(logs, logEntry{lvl, s, args})
 	}
 	return &logs
@@ -45,7 +40,7 @@ func Test_MigrationBox(t *testing.T) {
 	})
 
 	t.Run("ignores clutter files", func(t *testing.T) {
-		logs := setNewTestLogger(t)
+		logs := setNewTestLogger()
 		r := require.New(t)
 
 		b, err := NewMigrationBox(os.DirFS("testdata/migrations/cluttered"), PDB)
@@ -54,11 +49,11 @@ func Test_MigrationBox(t *testing.T) {
 		r.Equal(1, len(*logs))
 		r.Equal(logging.Warn, (*logs)[0].lvl)
 		r.Contains((*logs)[0].s, "ignoring file")
-		r.Equal([]any{"clutter.txt"}, (*logs)[0].args)
+		r.Equal([]interface{}{"clutter.txt"}, (*logs)[0].args)
 	})
 
 	t.Run("ignores unsupported files", func(t *testing.T) {
-		logs := setNewTestLogger(t)
+		logs := setNewTestLogger()
 		r := require.New(t)
 
 		b, err := NewMigrationBox(os.DirFS("testdata/migrations/unsupported_dialect"), PDB)
@@ -67,6 +62,6 @@ func Test_MigrationBox(t *testing.T) {
 		r.Equal(1, len(*logs))
 		r.Equal(logging.Warn, (*logs)[0].lvl)
 		r.Contains((*logs)[0].s, "ignoring migration")
-		r.Equal([]any{"unsupported dialect unsupported"}, (*logs)[0].args)
+		r.Equal([]interface{}{"unsupported dialect unsupported"}, (*logs)[0].args)
 	})
 }

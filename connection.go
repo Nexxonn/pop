@@ -1,18 +1,17 @@
 package pop
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"strings"
 	"sync/atomic"
 	"time"
 
-	"github.com/gobuffalo/pop/v6/internal/randx"
-	"github.com/gobuffalo/pop/v6/logging"
+	"github.com/nexxonn/pop/v6/internal/defaults"
+	"github.com/nexxonn/pop/v6/internal/randx"
+	"github.com/nexxonn/pop/v6/logging"
 )
 
 // Connections contains all available connections
@@ -68,7 +67,10 @@ func NewConnection(deets *ConnectionDetails) (*Connection, error) {
 	c := &Connection{}
 	c.setID()
 
-	if nc, ok := newConnection[deets.Dialect]; ok {
+	dialectsMu.RLock()
+	nc, ok := newConnection[deets.Dialect]
+	dialectsMu.RUnlock()
+	if ok {
 		c.Dialect, err = nc(deets)
 		if err != nil {
 			return c, fmt.Errorf("could not create new connection: %w", err)
@@ -90,7 +92,7 @@ func Connect(e string) (*Connection, error) {
 			return nil, err
 		}
 	}
-	e = cmp.Or(e, "development")
+	e = defaults.String(e, "development")
 	c := Connections[e]
 	if c == nil {
 		return c, fmt.Errorf("could not find connection named %s", e)
@@ -98,6 +100,9 @@ func Connect(e string) (*Connection, error) {
 
 	if err := c.Open(); err != nil {
 		return c, fmt.Errorf("couldn't open connection for %s: %w", e, err)
+	}
+	if err := c.Store.PingContext(context.Background()); err != nil {
+		return c, fmt.Errorf("couldn't ping database for %s: %w", e, err)
 	}
 	return c, nil
 }
@@ -112,26 +117,16 @@ func (c *Connection) Open() error {
 	}
 	details := c.Dialect.Details()
 
-	db, err := openPotentiallyInstrumentedConnection(c.Dialect, c.Dialect.URL())
+	db, pool, err := openPotentiallyInstrumentedConnection(c.Context(), c.Dialect, c.Dialect.URL())
 	if err != nil {
 		return err
 	}
 
-	db.SetMaxOpenConns(details.Pool)
-	if details.IdlePool != 0 {
-		db.SetMaxIdleConns(details.IdlePool)
-	}
-	if details.ConnMaxLifetime > 0 {
-		db.SetConnMaxLifetime(details.ConnMaxLifetime)
-	}
-	if details.ConnMaxIdleTime > 0 {
-		db.SetConnMaxIdleTime(details.ConnMaxIdleTime)
-	}
 	if details.Unsafe {
 		db = db.Unsafe()
 	}
-	c.Store = &dB{db}
 
+	c.Store = &dB{DB: db, p: pool}
 	if d, ok := c.Dialect.(afterOpenable); ok {
 		if err := d.AfterOpen(c); err != nil {
 			c.Store = nil
@@ -143,9 +138,6 @@ func (c *Connection) Open() error {
 
 // Close destroys an active datasource connection
 func (c *Connection) Close() error {
-	if c.Store == nil {
-		return errors.New("connection is not open")
-	}
 	if err := c.Store.Close(); err != nil {
 		return fmt.Errorf("couldn't close connection: %w", err)
 	}
@@ -181,6 +173,16 @@ func (c *Connection) Transaction(fn func(tx *Connection) error) error {
 		if err != nil {
 			txlog(logging.SQL, cn, "ROLLBACK Transaction ---")
 			dberr = cn.TX.Rollback()
+			if errors.Is(dberr, sql.ErrTxDone) {
+				// In this case database/sql already rolled back for us when the context got canceled:
+				// https://github.com/golang/go/blob/07840ceeed4afd10324a552e8c87a8ee363aa24a/src/database/sql/sql.go#L2211-L2226
+				// Therefore, the right thing to do is return the original error instead, as the sql.ErrTxDone is just a symptom.
+				return err
+			}
+			if dberr != nil && dberr.Error() == "conn closed" {
+				// see https://github.com/jackc/pgx/issues/2551
+				return err
+			}
 		} else {
 			txlog(logging.SQL, cn, "END Transaction ---")
 			dberr = cn.TX.Commit()
@@ -192,6 +194,7 @@ func (c *Connection) Transaction(fn func(tx *Connection) error) error {
 
 		return err
 	})
+
 }
 
 // Rollback will open a new transaction and automatically rollback that transaction
@@ -218,8 +221,7 @@ func (c *Connection) NewTransactionContext(ctx context.Context) (*Connection, er
 	return c.NewTransactionContextOptions(ctx, nil)
 }
 
-// NewTransactionContextOptions starts a new transaction on the connection using the provided context and transaction
-// options
+// NewTransactionContextOptions starts a new transaction on the connection using the provided context and transaction options
 func (c *Connection) NewTransactionContextOptions(ctx context.Context, options *sql.TxOptions) (*Connection, error) {
 	var cn *Connection
 	if c.TX == nil {
@@ -242,7 +244,7 @@ func (c *Connection) NewTransactionContextOptions(ctx context.Context, options *
 
 // WithContext returns a copy of the connection, wrapped with a context.
 func (c *Connection) WithContext(ctx context.Context) *Connection {
-	cn := c.copyConnection()
+	cn := c.copy()
 	cn.Store = contextStore{
 		store: cn.Store,
 		ctx:   ctx,
@@ -250,7 +252,7 @@ func (c *Connection) WithContext(ctx context.Context) *Connection {
 	return cn
 }
 
-func (c *Connection) copyConnection() *Connection {
+func (c *Connection) copy() *Connection {
 	// TODO: checkme. it copies and creates a new Connection (and a new ID)
 	// with the same TX which could make confusions and complexity in usage.
 	// related PRs: #72/#73, #79/#80, and #497
@@ -304,14 +306,17 @@ func (c *Connection) timeFunc(_ string, fn func() error) error {
 func (c *Connection) setID(id ...string) {
 	if len(id) == 1 {
 		idElems := strings.Split(id[0], "-")
-		l := min(len(idElems), 2)
+		l := 2
+		if len(idElems) < 2 {
+			l = len(idElems)
+		}
 		prefix := strings.Join(idElems[0:l], "-")
 		body := randx.String(6)
 
 		c.ID = fmt.Sprintf("%s-%s", prefix, body)
 	} else {
 		prefix := "conn"
-		body := rand.Int()
+		body := randx.NonNegativeInt()
 
 		if c.TX != nil {
 			prefix = "tx"

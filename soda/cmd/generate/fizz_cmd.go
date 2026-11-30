@@ -6,10 +6,9 @@ import (
 	"github.com/gobuffalo/attrs"
 	"github.com/gobuffalo/genny/v2"
 	"github.com/gobuffalo/logger"
+	"github.com/nexxonn/pop/v6/genny/fizz/cempty"
+	"github.com/nexxonn/pop/v6/genny/fizz/ctable"
 	"github.com/spf13/cobra"
-
-	"github.com/gobuffalo/pop/v6/genny/fizz/cempty"
-	"github.com/gobuffalo/pop/v6/genny/fizz/ctable"
 )
 
 // FizzCmd generates a new fizz migration
@@ -46,27 +45,29 @@ var FizzCmd = &cobra.Command{
 			path = p.Value.String()
 		}
 
-		var g *genny.Generator
 		if len(atts) == 0 {
-			g, err = cempty.New(&cempty.Options{
+			g, err := cempty.New(&cempty.Options{
 				Name: name,
 				Path: path,
 				Type: "fizz",
 			})
+			if err != nil {
+				return err
+			}
+			run.With(g)
 		} else {
-			g, err = ctable.New(&ctable.Options{
+			g, err := ctable.New(&ctable.Options{
 				TableName: name,
 				Path:      path,
 				Type:      "fizz",
 				Attrs:     atts,
 			})
+			if err != nil {
+				return err
+			}
+			run.With(g)
 		}
-		if err != nil {
-			return err
-		}
-		if err := run.With(g); err != nil {
-			return err
-		}
+
 		return run.Run()
 	},
 }

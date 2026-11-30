@@ -4,16 +4,13 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/gobuffalo/pop/v6/logging"
+	"github.com/nexxonn/pop/v6/logging"
 )
 
 type operation string
 
 const (
-	// Select is the default operation for a query.
 	Select operation = "SELECT"
-
-	// Delete is the operation for a delete query.
 	Delete operation = "DELETE"
 )
 
@@ -71,7 +68,7 @@ func (q *Query) Clone(targetQ *Query) {
 // to use the `?` argument syntax.
 //
 //	c.RawQuery("select * from foo where id = ?", 1)
-func (c *Connection) RawQuery(stmt string, args ...any) *Query {
+func (c *Connection) RawQuery(stmt string, args ...interface{}) *Query {
 	return Q(c).RawQuery(stmt, args...)
 }
 
@@ -80,7 +77,7 @@ func (c *Connection) RawQuery(stmt string, args ...any) *Query {
 // to use the `?` argument syntax.
 //
 //	q.RawQuery("select * from foo where id = ?", 1)
-func (q *Query) RawQuery(stmt string, args ...any) *Query {
+func (q *Query) RawQuery(stmt string, args ...interface{}) *Query {
 	q.RawSQL = &clause{stmt, args}
 	return q
 }
@@ -98,7 +95,7 @@ func (q *Query) RawQuery(stmt string, args ...any) *Query {
 //	c.Eager().Create(&model) // will create all associations for model.
 //	c.Eager("Child").Create(&model) // will only create the Child association for model.
 func (c *Connection) Eager(fields ...string) *Connection {
-	con := c.copyConnection()
+	con := c.copy()
 	con.eager = true
 	con.eagerFields = append(c.eagerFields, fields...)
 	return con
@@ -127,7 +124,7 @@ func (q *Query) disableEager() {
 //
 //	c.Where("id = ?", 1)
 //	q.Where("id in (?)", 1, 2, 3)
-func (c *Connection) Where(stmt string, args ...any) *Query {
+func (c *Connection) Where(stmt string, args ...interface{}) *Query {
 	q := Q(c)
 	return q.Where(stmt, args...)
 }
@@ -137,14 +134,14 @@ func (c *Connection) Where(stmt string, args ...any) *Query {
 //
 //	q.Where("id = ?", 1)
 //	q.Where("id in (?)", 1, 2, 3)
-func (q *Query) Where(stmt string, args ...any) *Query {
+func (q *Query) Where(stmt string, args ...interface{}) *Query {
 	if q.RawSQL.Fragment != "" {
 		log(logging.Warn, "Query is setup to use raw SQL")
 		return q
 	}
 	if inRegex.MatchString(stmt) {
 		var inq []string
-		for range args {
+		for i := 0; i < len(args); i++ {
 			inq = append(inq, "?")
 		}
 		qs := fmt.Sprintf("(%s)", strings.Join(inq, ","))
@@ -157,14 +154,14 @@ func (q *Query) Where(stmt string, args ...any) *Query {
 // Order will append an order clause to the query.
 //
 //	c.Order("name desc")
-func (c *Connection) Order(stmt string, args ...any) *Query {
+func (c *Connection) Order(stmt string, args ...interface{}) *Query {
 	return Q(c).Order(stmt, args...)
 }
 
 // Order will append an order clause to the query.
 //
 //	q.Order("name desc")
-func (q *Query) Order(stmt string, args ...any) *Query {
+func (q *Query) Order(stmt string, args ...interface{}) *Query {
 	if q.RawSQL.Fragment != "" {
 		log(logging.Warn, "Query is setup to use raw SQL")
 		return q
@@ -214,7 +211,7 @@ func Q(c *Connection) *Query {
 
 // ToSQL will generate SQL and the appropriate arguments for that SQL
 // from the `Model` passed in.
-func (q Query) ToSQL(model *Model, addColumns ...string) (string, []any) {
+func (q Query) ToSQL(model *Model, addColumns ...string) (string, []interface{}) {
 	sb := q.toSQLBuilder(model, addColumns...)
 	// nil model is allowed only when if RawSQL is provided.
 	if model == nil && (q.RawSQL == nil || q.RawSQL.Fragment == "") {

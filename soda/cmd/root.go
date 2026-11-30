@@ -1,27 +1,24 @@
 package cmd
 
 import (
-	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
 
+	"github.com/nexxonn/pop/v6"
+	"github.com/nexxonn/pop/v6/internal/defaults"
 	"github.com/spf13/cobra"
-
-	"github.com/gobuffalo/pop/v6"
 )
 
-var (
-	cfgFile string
-	env     string
-	version bool
-)
+var cfgFile string
+var env string
+var version bool
 
 // RootCmd is the entry point of soda CLI.
 var RootCmd = &cobra.Command{
 	SilenceUsage: true,
 	Short:        "A tasty treat for all your database needs",
-	PersistentPreRunE: func(c *cobra.Command, _ []string) error {
+	PersistentPreRun: func(c *cobra.Command, args []string) {
 		fmt.Printf("pop %s\n\n", Version)
 
 		/* NOTE: Do not use c.PersistentFlags. `c` is not always the
@@ -39,13 +36,13 @@ var RootCmd = &cobra.Command{
 
 		// CLI flag has priority
 		if !c.Flags().Changed("env") {
-			env = cmp.Or(os.Getenv("GO_ENV"), env)
+			env = defaults.String(os.Getenv("GO_ENV"), env)
 		}
 		// TODO! Only do this when the command needs it.
 		setConfigLocation()
-		return pop.LoadConfigFile()
+		pop.LoadConfigFile()
 	},
-	RunE: func(cmd *cobra.Command, _ []string) error {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		if !version {
 			return cmd.Help()
 		}
@@ -63,9 +60,7 @@ func Execute() {
 func init() {
 	RootCmd.Flags().BoolVarP(&version, "version", "v", false, "Show version information")
 	RootCmd.PersistentFlags().StringVarP(&cfgFile, "config", "c", "", "The configuration file you would like to use.")
-	RootCmd.PersistentFlags().StringVarP(
-		&env, "env", "e", "development", "The environment you want to run migrations against. Will use $GO_ENV if set.",
-	)
+	RootCmd.PersistentFlags().StringVarP(&env, "env", "e", "development", "The environment you want to run migrations against. Will use $GO_ENV if set.")
 	RootCmd.PersistentFlags().BoolVarP(&pop.Debug, "debug", "d", false, "Use debug/verbose mode")
 }
 
@@ -76,7 +71,7 @@ func setConfigLocation() {
 			return
 		}
 		dir, file := filepath.Split(abs)
-		_ = pop.AddLookupPaths(dir)
+		pop.AddLookupPaths(dir)
 		pop.ConfigName = file
 	}
 }

@@ -4,26 +4,54 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/gobuffalo/flect"
-	"github.com/gofrs/uuid"
-
 	nflect "github.com/gobuffalo/flect/name"
-
-	"github.com/gobuffalo/pop/v6/columns"
+	"github.com/gofrs/uuid"
+	"github.com/nexxonn/pop/v6/columns"
 )
 
 var nowFunc = time.Now
 
+func ensuredCalledInsideInit() {
+	// If the call stack is deeper than 1024... we got bigger problems.
+	callers := [1024]uintptr{}
+	callersCount := runtime.Callers(0, callers[:])
+	frames := runtime.CallersFrames(callers[:callersCount])
+
+	// The `init()` function gets compiled to `path/to/pkg.init.0` where
+	// the final number varies.
+	re := regexp.MustCompile(`\.init\.\d+$`)
+
+	for {
+		frame, ok := frames.Next()
+		if !ok {
+			break
+		}
+		if re.Match([]byte(frame.Func.Name())) {
+			return
+		}
+	}
+
+	panic("caller init() not found in call stack, reached end of call stack")
+}
+
 // SetNowFunc allows an override of time.Now for customizing CreatedAt/UpdatedAt
 func SetNowFunc(f func() time.Time) {
+	// From the Go spec:
+	// > the invocation of init functions—happens in a single goroutine, sequentially, one package at a time
+	// Since this function mutates a global variable, it should only be called inside `init()`.
+	ensuredCalledInsideInit()
+
 	nowFunc = f
 }
 
 // Value is the contents of a `Model`.
-type Value any
+type Value interface{}
 
 type modelIterable func(*Model) error
 
@@ -31,7 +59,6 @@ type modelIterable func(*Model) error
 // that is passed in to many functions.
 type Model struct {
 	Value
-
 	ctx context.Context
 	As  string
 }
@@ -43,7 +70,7 @@ func NewModel(v Value, ctx context.Context) *Model {
 
 // ID returns the ID of the Model. All models must have an `ID` field this is
 // of type `int`,`int64` or of type `uuid.UUID`.
-func (m *Model) ID() any {
+func (m *Model) ID() interface{} {
 	fbn, err := m.fieldByName("ID")
 	if err != nil {
 		return nil
@@ -60,7 +87,7 @@ func (m *Model) IDField() string {
 	modelType := reflect.TypeOf(m.Value)
 
 	// remove all indirections
-	for modelType.Kind() == reflect.Slice || modelType.Kind() == reflect.Pointer || modelType.Kind() == reflect.Array {
+	for modelType.Kind() == reflect.Slice || modelType.Kind() == reflect.Ptr || modelType.Kind() == reflect.Array {
 		modelType = modelType.Elem()
 	}
 
@@ -124,31 +151,32 @@ func (m *Model) TableName() string {
 	return m.typeName(reflect.TypeOf(m.Value))
 }
 
-// Columns returns the columns of the underlying database table for a given `Model`.
 func (m *Model) Columns() columns.Columns {
 	return columns.ForStructWithAlias(m.Value, m.TableName(), m.As, m.IDField())
 }
 
 func (m *Model) typeName(t reflect.Type) (name string) {
-	if t.Kind() == reflect.Pointer {
+	if t.Kind() == reflect.Ptr {
 		t = t.Elem()
 	}
 	switch t.Kind() {
 	case reflect.Slice, reflect.Array:
 		el := t.Elem()
-		if el.Kind() == reflect.Pointer {
+		if el.Kind() == reflect.Ptr {
 			el = el.Elem()
 		}
 
 		// validates if the elem of slice or array implements TableNameAble interface.
-		if el.Implements(reflect.TypeFor[TableNameAble]()) {
+		var tableNameAble *TableNameAble
+		if el.Implements(reflect.TypeOf(tableNameAble).Elem()) {
 			v := reflect.New(el)
 			out := v.MethodByName("TableName").Call([]reflect.Value{})
 			return out[0].String()
 		}
 
 		// validates if the elem of slice or array implements TableNameAbleWithContext interface.
-		if el.Implements(reflect.TypeFor[TableNameAbleWithContext]()) {
+		var tableNameAbleWithContext *TableNameAbleWithContext
+		if el.Implements(reflect.TypeOf(tableNameAbleWithContext).Elem()) {
 			v := reflect.New(el)
 			out := v.MethodByName("TableName").Call([]reflect.Value{reflect.ValueOf(m.ctx)})
 			return out[0].String()
@@ -173,10 +201,10 @@ func (m *Model) fieldByName(s string) (reflect.Value, error) {
 
 func (m *Model) associationName() string {
 	tn := flect.Singularize(m.TableName())
-	return tn + "_id"
+	return fmt.Sprintf("%s_id", tn)
 }
 
-func (m *Model) setID(i any) {
+func (m *Model) setID(i interface{}) {
 	fbn, err := m.fieldByName("ID")
 	if err == nil {
 		v := reflect.ValueOf(i)
@@ -219,13 +247,10 @@ func (m *Model) setUpdatedAt(now time.Time) {
 	}
 }
 
-// WhereID returns a string with the format "alias.id = ?" where alias is the alias of the model and id
-// is the name of the ID field.
 func (m *Model) WhereID() string {
 	return fmt.Sprintf("%s.%s = ?", m.Alias(), m.IDField())
 }
 
-// Alias returns the alias of the model if it is set, otherwise it returns the table name.
 func (m *Model) Alias() string {
 	as := m.As
 	if as == "" {
@@ -234,8 +259,6 @@ func (m *Model) Alias() string {
 	return as
 }
 
-// WhereNamedID returns a string with the format "alias.id = :id" where alias is the alias of the model and
-// id is the name of the ID field.
 func (m *Model) WhereNamedID() string {
 	return fmt.Sprintf("%s.%s = :%s", m.Alias(), m.IDField(), m.IDField())
 }
@@ -248,13 +271,14 @@ func (m *Model) isSlice() bool {
 func (m *Model) iterate(fn modelIterable) error {
 	if m.isSlice() {
 		v := reflect.Indirect(reflect.ValueOf(m.Value))
-		for i := range v.Len() {
+		for i := 0; i < v.Len(); i++ {
 			val := v.Index(i)
 			newModel := &Model{
 				Value: val.Addr().Interface(),
 				ctx:   m.ctx,
 			}
 			err := fn(newModel)
+
 			if err != nil {
 				return err
 			}

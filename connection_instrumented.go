@@ -1,87 +1,18 @@
 package pop
 
 import (
-	"database/sql"
-	"database/sql/driver"
+	"cmp"
+	"context"
 	"fmt"
-	"slices"
-	"sync"
+	"strings"
 
+	"github.com/XSAM/otelsql"
+	"github.com/jackc/pgx/v5/pgxpool"
+	pgxstdlib "github.com/jackc/pgx/v5/stdlib"
 	"github.com/jmoiron/sqlx"
-	"github.com/luna-duclos/instrumentedsql"
-
-	mysqld "github.com/go-sql-driver/mysql"
-	pgx "github.com/jackc/pgx/v5/stdlib"
-
-	"github.com/gobuffalo/pop/v6/logging"
+	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 )
-
-const instrumentedDriverName = "instrumented-sql-driver"
-
-var sqlDriverLock = sync.Mutex{}
-
-func instrumentDriver(deets *ConnectionDetails, defaultDriverName string) (driverName, dialect string, err error) {
-	driverName = defaultDriverName
-	if deets.Driver != "" {
-		driverName = deets.Driver
-	}
-	dialect = driverName
-
-	if !deets.UseInstrumentedDriver {
-		if len(deets.InstrumentedDriverOptions) > 0 {
-			log(
-				logging.Warn,
-				"SQL driver instrumentation is disabled but `ConnectionDetails.InstrumentedDriverOptions` is not empty. Please double-check if this is a error.",
-			)
-		}
-
-		// If instrumentation is disabled, we just return the driver name we got (e.g. "pgx").
-		return driverName, dialect, nil
-	}
-
-	if len(deets.InstrumentedDriverOptions) == 0 {
-		log(
-			logging.Warn,
-			"SQL driver instrumentation was enabled but no options have been passed to `ConnectionDetails.InstrumentedDriverOptions`. Instrumentation will therefore not result in any output.",
-		)
-	}
-
-	var dr driver.Driver
-	var newDriverName string
-	switch CanonicalDialect(driverName) {
-	case nameCockroach:
-		fallthrough
-	case namePostgreSQL:
-		dr = new(pgx.Driver)
-		newDriverName = instrumentedDriverName + "-" + namePostgreSQL
-	case nameMariaDB:
-		fallthrough
-	case nameMySQL:
-		dr = mysqld.MySQLDriver{}
-		newDriverName = instrumentedDriverName + "-" + nameMySQL
-	case nameSQLite3:
-		var err error
-		dr, err = newSQLiteDriver()
-		if err != nil {
-			return "", "", err
-		}
-		newDriverName = instrumentedDriverName + "-" + nameSQLite3
-	}
-
-	sqlDriverLock.Lock()
-	defer sqlDriverLock.Unlock()
-
-	var found bool
-	if slices.Contains(sql.Drivers(), newDriverName) {
-		found = true
-	}
-
-	if !found {
-		sql.Register(newDriverName, instrumentedsql.WrapDriver(dr, deets.InstrumentedDriverOptions...))
-	}
-
-	return newDriverName, dialect, nil
-}
 
 // openPotentiallyInstrumentedConnection first opens a raw SQL connection and then wraps it with `sqlx`.
 //
@@ -89,16 +20,63 @@ func instrumentDriver(deets *ConnectionDetails, defaultDriverName string) (drive
 // translate arguments (e.g. `?` to `$1`) in SQL queries. Because we use
 // a custom driver name when using instrumentation, this detection would fail
 // otherwise.
-func openPotentiallyInstrumentedConnection(c dialect, dsn string) (*sqlx.DB, error) {
-	driverName, dialect, err := instrumentDriver(c.Details(), c.DefaultDriver())
-	if err != nil {
-		return nil, err
-	}
+func openPotentiallyInstrumentedConnection(ctx context.Context, c dialect, dsn string) (*sqlx.DB, *pgxpool.Pool, error) {
+	var (
+		driver   = cmp.Or(c.Details().Driver, c.DefaultDriver())
+		otelopts = []otelsql.Option{
+			otelsql.WithSpanOptions(otelsql.SpanOptions{
+				Ping:     false,
+				RowsNext: false,
+				OmitRows: true,
+			}),
+			otelsql.WithTracerProvider(
+				cmp.Or(
+					c.Details().TracerProvider,
+					trace.TracerProvider(noop.NewTracerProvider()),
+				)),
+		}
+	)
+	// If "pool_min_conns" is set in the DSN, it means that we use the pgx pool feature flag.
+	if c.Details().AllowMinPool && strings.Contains(dsn, "pool_min_conns=") && (CanonicalDialect(driver) == nameCockroach || CanonicalDialect(driver) == namePostgreSQL) {
+		config, err := pgxpool.ParseConfig(dsn)
+		if err != nil {
+			return nil, nil, err
+		}
+		if modify := c.Details().PGXPoolConfigModifier; modify != nil {
+			modify(config)
+		}
+		pool, err := pgxpool.NewWithConfig(ctx, config)
+		if err != nil {
+			return nil, nil, err
+		}
 
-	con, err := sql.Open(driverName, dsn)
-	if err != nil {
-		return nil, fmt.Errorf("could not open database connection: %w", err)
-	}
+		con := otelsql.OpenDB(pgxstdlib.GetPoolConnector(pool), append(otelopts, otelsql.WithSpanOptions(otelsql.SpanOptions{
+			Ping:                 false,
+			RowsNext:             false,
+			OmitRows:             true,
+			OmitConnectorConnect: true, // this does not work correctly with pgxpool
+		}))...)
+		con.SetMaxIdleConns(0) // important: see documentation for pgxstdlib.GetPoolConnector
+		return sqlx.NewDb(con, driver), pool, nil
+	} else {
+		con, err := otelsql.Open(driver, dsn, otelopts...)
+		if err != nil {
+			return nil, nil, fmt.Errorf("could not open database connection: %w", err)
+		}
 
-	return sqlx.NewDb(con, dialect), nil
+		details := c.Details()
+		if details.Pool != 0 {
+			con.SetMaxOpenConns(details.Pool)
+		}
+		if details.IdlePool != 0 {
+			con.SetMaxIdleConns(details.IdlePool)
+		}
+		if details.ConnMaxLifetime > 0 {
+			con.SetConnMaxLifetime(details.ConnMaxLifetime)
+		}
+		if details.ConnMaxIdleTime > 0 {
+			con.SetConnMaxIdleTime(details.ConnMaxIdleTime)
+		}
+		return sqlx.NewDb(con, driver), nil, nil
+	}
 }

@@ -10,9 +10,8 @@ import (
 	"text/template"
 
 	"github.com/gobuffalo/envy"
+	"github.com/nexxonn/pop/v6/logging"
 	"gopkg.in/yaml.v2"
-
-	"github.com/gobuffalo/pop/v6/logging"
 )
 
 // ErrConfigFileNotFound is returned when the pop config file can't be found,
@@ -74,7 +73,7 @@ func findConfigPath() (string, error) {
 
 // LoadFrom reads a configuration from the reader and sets up the connections
 func LoadFrom(r io.Reader) error {
-	_ = envy.Load()
+	envy.Load()
 	deets, err := ParseConfig(r)
 	if err != nil {
 		return err
@@ -94,7 +93,7 @@ func LoadFrom(r io.Reader) error {
 // the parsed ConnectionDetails map.
 func ParseConfig(r io.Reader) (map[string]*ConnectionDetails, error) {
 	tmpl := template.New("test")
-	tmpl.Funcs(map[string]any{
+	tmpl.Funcs(map[string]interface{}{
 		"envOr": func(s1, s2 string) string {
 			return envy.Get(s1, s2)
 		},

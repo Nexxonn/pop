@@ -1,12 +1,12 @@
 package associations
 
 import (
-	"cmp"
 	"fmt"
 	"reflect"
 
 	"github.com/gobuffalo/flect"
 	"github.com/gobuffalo/nulls"
+	"github.com/nexxonn/pop/v6/internal/defaults"
 )
 
 // hasOneAssociation is a 1 to 1 kind of association. It's used on
@@ -14,16 +14,15 @@ import (
 //
 // See the belongsToAssociation for the other side of the relation.
 type hasOneAssociation struct {
-	*associationSkippable
-	*associationComposite
-
 	ownedTableName string
 	ownedModel     reflect.Value
 	ownedType      reflect.Type
-	ownerID        any
+	ownerID        interface{}
 	ownerName      string
-	owner          any
+	owner          interface{}
 	fkID           string
+	*associationSkipable
+	*associationComposite
 }
 
 func init() {
@@ -39,7 +38,7 @@ func hasOneAssociationBuilder(p associationParams) (Association, error) {
 	}
 
 	ownerName := p.modelType.Name()
-	fk := cmp.Or(p.popTags.Find("fk_id").Value, flect.Underscore(ownerName)+"_id")
+	fk := defaults.String(p.popTags.Find("fk_id").Value, flect.Underscore(ownerName)+"_id")
 
 	fval := p.modelValue.FieldByName(p.field.Name)
 	return &hasOneAssociation{
@@ -50,7 +49,7 @@ func hasOneAssociationBuilder(p associationParams) (Association, error) {
 		ownerID:        ownerID.Interface(),
 		ownerName:      ownerName,
 		fkID:           fk,
-		associationSkippable: &associationSkippable{
+		associationSkipable: &associationSkipable{
 			skipped: skipped,
 		},
 		associationComposite: &associationComposite{innerAssociations: p.innerAssociations},
@@ -58,14 +57,14 @@ func hasOneAssociationBuilder(p associationParams) (Association, error) {
 }
 
 func (h *hasOneAssociation) Kind() reflect.Kind {
-	if h.ownedType.Kind() == reflect.Pointer {
+	if h.ownedType.Kind() == reflect.Ptr {
 		return h.ownedType.Elem().Kind()
 	}
 	return h.ownedType.Kind()
 }
 
-func (h *hasOneAssociation) Interface() any {
-	if h.ownedModel.Kind() == reflect.Pointer {
+func (h *hasOneAssociation) Interface() interface{} {
+	if h.ownedModel.Kind() == reflect.Ptr {
 		val := reflect.New(h.ownedType.Elem())
 		h.ownedModel.Set(val)
 		return h.ownedModel.Interface()
@@ -75,8 +74,8 @@ func (h *hasOneAssociation) Interface() any {
 
 // Constraint returns the content for the WHERE clause, and the args
 // needed to execute it.
-func (h *hasOneAssociation) Constraint() (string, []any) {
-	return h.fkID + " = ?", []any{h.ownerID}
+func (h *hasOneAssociation) Constraint() (string, []interface{}) {
+	return fmt.Sprintf("%s = ?", h.fkID), []interface{}{h.ownerID}
 }
 
 func (h *hasOneAssociation) AfterSetup() error {
@@ -85,7 +84,7 @@ func (h *hasOneAssociation) AfterSetup() error {
 		return nil
 	}
 	ownerID := reflect.Indirect(reflect.ValueOf(h.owner)).FieldByName("ID").Interface()
-	if om.Kind() == reflect.Pointer {
+	if om.Kind() == reflect.Ptr {
 		om = om.Elem()
 	}
 	fval := om.FieldByName(h.ownerName + "ID")
@@ -104,12 +103,12 @@ func (h *hasOneAssociation) AfterSetup() error {
 // AfterInterface gets the value of the model to create after
 // creating the parent model. It returns nil if its value is
 // not set.
-func (h *hasOneAssociation) AfterInterface() any {
+func (h *hasOneAssociation) AfterInterface() interface{} {
 	m := h.ownedModel
 	if fieldIsNil(m) {
 		return nil
 	}
-	if m.Kind() == reflect.Pointer {
+	if m.Kind() == reflect.Ptr {
 		return m.Interface()
 	}
 	if IsZeroOfUnderlyingType(m.Interface()) {
@@ -122,28 +121,28 @@ func (h *hasOneAssociation) AfterInterface() any {
 func (h *hasOneAssociation) AfterProcess() AssociationStatement {
 	belongingIDFieldName := "ID"
 	om := h.ownedModel
-	if om.Kind() == reflect.Pointer {
+	if om.Kind() == reflect.Ptr {
 		om = om.Elem()
 	}
 	// Skip if the related model is not set
 	if IsZeroOfUnderlyingType(om) {
 		return AssociationStatement{
 			Statement: "",
-			Args:      []any{},
+			Args:      []interface{}{},
 		}
 	}
 	id := om.FieldByName(belongingIDFieldName).Interface()
 	if IsZeroOfUnderlyingType(id) {
 		return AssociationStatement{
 			Statement: "",
-			Args:      []any{},
+			Args:      []interface{}{},
 		}
 	}
 
 	ownerIDFieldName := "ID"
 	ownerID := reflect.Indirect(reflect.ValueOf(h.owner)).FieldByName(ownerIDFieldName).Interface()
 
-	ids := []any{ownerID}
+	ids := []interface{}{ownerID}
 	ids = append(ids, id)
 
 	ret := fmt.Sprintf("UPDATE %s SET %s = ? WHERE %s = ?", h.ownedTableName, h.fkID, belongingIDFieldName)

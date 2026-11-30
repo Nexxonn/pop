@@ -42,7 +42,7 @@ func (t Tags) Find(name string) Tag {
 // in model field.
 func TagsFor(field reflect.StructField) Tags {
 	pTags := Tags{}
-	for tag := range strings.FieldsSeq(tags) {
+	for _, tag := range strings.Fields(tags) {
 		if valTag := field.Tag.Get(tag); valTag != "" {
 			pTags = append(pTags, Tag{valTag, tag})
 		}

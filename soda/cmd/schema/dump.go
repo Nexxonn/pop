@@ -1,4 +1,3 @@
-// Package schema provides a command for interacting with the database schema, including dumping and loading the schema.
 package schema
 
 import (
@@ -7,9 +6,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/nexxonn/pop/v6"
 	"github.com/spf13/cobra"
-
-	"github.com/gobuffalo/pop/v6"
 )
 
 var dumpOptions = struct {
@@ -21,7 +19,7 @@ var dumpOptions = struct {
 var DumpCmd = &cobra.Command{
 	Use:   "dump",
 	Short: "Dumps out the schema of the selected database",
-	RunE: func(cmd *cobra.Command, _ []string) error {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		env := cmd.Flag("env")
 		if env == nil {
 			return errors.New("env is required")
@@ -36,7 +34,7 @@ var DumpCmd = &cobra.Command{
 		if dumpOptions.output == "-" {
 			out = os.Stdout
 		} else {
-			err = os.MkdirAll(filepath.Dir(dumpOptions.output), 0o755)
+			err = os.MkdirAll(filepath.Dir(dumpOptions.output), 0755)
 			if err != nil {
 				return err
 			}
@@ -45,7 +43,7 @@ var DumpCmd = &cobra.Command{
 				return err
 			}
 			rollback = func() {
-				_ = os.RemoveAll(dumpOptions.output)
+				os.RemoveAll(dumpOptions.output)
 			}
 		}
 		if err := c.Dialect.DumpSchema(out); err != nil {
@@ -57,6 +55,5 @@ var DumpCmd = &cobra.Command{
 }
 
 func init() {
-	DumpCmd.Flags().
-		StringVarP(&dumpOptions.output, "output", "o", "./migrations/schema.sql", "The path to dump the schema to.")
+	DumpCmd.Flags().StringVarP(&dumpOptions.output, "output", "o", "./migrations/schema.sql", "The path to dump the schema to.")
 }

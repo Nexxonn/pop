@@ -6,7 +6,7 @@ import (
 	"io/fs"
 	"strings"
 
-	"github.com/gobuffalo/pop/v6/logging"
+	"github.com/nexxonn/pop/v6/logging"
 )
 
 // MigrationBox is a wrapper around fs.FS and Migrator.
@@ -14,7 +14,6 @@ import (
 // inside of a compiled binary.
 type MigrationBox struct {
 	Migrator
-
 	FS fs.FS
 }
 

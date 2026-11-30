@@ -1,10 +1,9 @@
 package pop
 
 import (
-	"testing"
-
 	"github.com/gobuffalo/nulls"
 	"github.com/stretchr/testify/require"
+	"testing"
 )
 
 func Test_New_Implementation_For_Nplus1(t *testing.T) {
@@ -76,7 +75,7 @@ func Test_New_Implementation_For_Nplus1_With_UUID(t *testing.T) {
 		a := require.New(t)
 
 		courses := []Course{}
-		for i := range 3 {
+		for i := 0; i < 3; i++ {
 			course := Course{}
 			a.NoError(tx.Create(&course))
 			courses = append(courses, course)
@@ -101,10 +100,7 @@ func Test_New_Implementation_For_Nplus1_With_UUID(t *testing.T) {
 		parent := Parent{}
 		a.NoError(tx.Create(&parent))
 
-		a.NoError(tx.RawQuery(
-			"insert into parents_students(parent_id, student_id) values(?,?)", parent.ID.String(), student.ID.String()).
-			Exec(),
-		)
+		a.NoError(tx.RawQuery("insert into parents_students(parent_id, student_id) values(?,?)", parent.ID.String(), student.ID.String()).Exec())
 
 		parents := []Parent{}
 		a.NoError(tx.All(&parents))
@@ -124,7 +120,7 @@ func Test_New_Implementation_For_Nplus1_With_NullUUIDs_And_FK_ID(t *testing.T) {
 	// This test suite prevents regressions of an obscure bug in the preload code which caused
 	// pointer values to be set with their empty values when relations did not exist.
 	//
-	// See also: https://github.com/gobuffalo/pop/issues/139
+	// See also: https://github.com/nexxonn/pop/issues/139
 	transaction(func(tx *Connection) {
 		a := require.New(t)
 
@@ -137,8 +133,7 @@ func Test_New_Implementation_For_Nplus1_With_NullUUIDs_And_FK_ID(t *testing.T) {
 			Hops: []Hop{
 				{Server: &server},
 				{},
-			},
-		}
+			}}
 
 		// This code basically just sets up
 		a.NoError(tx.Eager().Create(class))

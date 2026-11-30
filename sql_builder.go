@@ -1,16 +1,17 @@
 package pop
 
 import (
-	"errors"
+	"cmp"
 	"fmt"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
 
 	"github.com/jmoiron/sqlx"
 
-	"github.com/gobuffalo/pop/v6/columns"
-	"github.com/gobuffalo/pop/v6/logging"
+	"github.com/nexxonn/pop/v6/columns"
+	"github.com/nexxonn/pop/v6/logging"
 )
 
 type sqlBuilder struct {
@@ -18,7 +19,7 @@ type sqlBuilder struct {
 	Model      *Model
 	AddColumns []string
 	sql        string
-	args       []any
+	args       []interface{}
 	isCompiled bool
 	err        error
 }
@@ -28,7 +29,7 @@ func newSQLBuilder(q Query, m *Model, addColumns ...string) *sqlBuilder {
 		Query:      q,
 		Model:      m,
 		AddColumns: addColumns,
-		args:       []any{},
+		args:       []interface{}{},
 		isCompiled: false,
 	}
 }
@@ -58,65 +59,57 @@ func hasLimitOrOffset(sqlString string) bool {
 }
 
 func (sq *sqlBuilder) String() string {
-	sq.compile()
+	if !sq.isCompiled {
+		sq.compile()
+	}
 	return sq.sql
 }
 
-func (sq *sqlBuilder) Args() []any {
-	sq.compile()
+func (sq *sqlBuilder) Args() []interface{} {
+	if !sq.isCompiled {
+		sq.compile()
+	}
 	return sq.args
 }
 
 var inRegex = regexp.MustCompile(`(?i)in\s*\(\s*\?\s*\)`)
 
 func (sq *sqlBuilder) compile() {
-	if sq.isCompiled {
-		return
-	}
-
-	if err := sq.buildQuery(); err != nil {
-		sq.err = err
-		return
-	}
-
-	if inRegex.MatchString(sq.sql) {
-		s, args, err := sqlx.In(sq.sql, sq.args...)
-		if err == nil {
-			sq.sql = s
-			sq.args = args
-		}
-	}
-	sq.sql = sq.Query.Connection.Dialect.TranslateSQL(sq.sql)
-	sq.isCompiled = true
-}
-
-func (sq *sqlBuilder) buildQuery() error {
-	if sq.Query.RawSQL.Fragment != "" {
-		sq.args = sq.Query.RawSQL.Arguments
-		if sq.Query.Paginator != nil && !hasLimitOrOffset(sq.Query.RawSQL.Fragment) {
-			sq.sql = sq.buildPaginationClauses(sq.Query.RawSQL.Fragment)
-			return nil
+	if sq.sql == "" {
+		if sq.Query.RawSQL.Fragment != "" {
+			if sq.Query.Paginator != nil && !hasLimitOrOffset(sq.Query.RawSQL.Fragment) {
+				sq.sql = sq.buildPaginationClauses(sq.Query.RawSQL.Fragment)
+			} else {
+				if sq.Query.Paginator != nil {
+					log(logging.Warn, "Query already contains pagination")
+				}
+				sq.sql = sq.Query.RawSQL.Fragment
+			}
+			sq.args = sq.Query.RawSQL.Arguments
+		} else {
+			if sq.Model == nil {
+				sq.err = fmt.Errorf("sqlBuilder.compile() called but no RawSQL and Model specified")
+				return
+			}
+			switch sq.Query.Operation {
+			case Select:
+				sq.sql = sq.buildSelectSQL()
+			case Delete:
+				sq.sql = sq.buildDeleteSQL()
+			default:
+				panic("unexpected query operation " + sq.Query.Operation)
+			}
 		}
 
-		if sq.Query.Paginator != nil {
-			log(logging.Warn, "Query already contains pagination")
+		if inRegex.MatchString(sq.sql) {
+			s, args, err := sqlx.In(sq.sql, sq.Args()...)
+			if err == nil {
+				sq.sql = s
+				sq.args = args
+			}
 		}
-		sq.sql = sq.Query.RawSQL.Fragment
-		return nil
+		sq.sql = sq.Query.Connection.Dialect.TranslateSQL(sq.sql)
 	}
-
-	if sq.Model == nil {
-		return errors.New("sqlBuilder.compile() called but no RawSQL and Model specified")
-	}
-	switch sq.Query.Operation {
-	case Select:
-		sq.sql = sq.buildSelectSQL()
-	case Delete:
-		sq.sql = sq.buildDeleteSQL()
-	default:
-		panic("unexpected query operation " + sq.Query.Operation)
-	}
-	return nil
 }
 
 func (sq *sqlBuilder) buildSelectSQL() string {
@@ -143,16 +136,15 @@ func (sq *sqlBuilder) buildDeleteSQL() string {
 	sql = sq.buildWhereClauses(sql)
 
 	// paginated delete supported by sqlite and mysql
-	// > If SQLite is compiled with the SQLITE_ENABLE_UPDATE_DELETE_LIMIT compile-time option [...] -
-	// from https://www.sqlite.org/lang_delete.html
+	// > If SQLite is compiled with the SQLITE_ENABLE_UPDATE_DELETE_LIMIT compile-time option [...] - from https://www.sqlite.org/lang_delete.html
 	//
 	// not generic enough IMO, therefore excluded
 	//
-	//switch sq.Query.Connection.Dialect.Name() {
-	//case nameMySQL, nameSQLite3:
+	// switch sq.Query.Connection.Dialect.Name() {
+	// case nameMySQL, nameSQLite3:
 	//	sql = sq.buildOrderClauses(sql)
 	//	sql = sq.buildPaginationClauses(sql)
-	//}
+	// }
 
 	return sql
 }
@@ -181,13 +173,8 @@ func (sq *sqlBuilder) buildfromClauses() fromClauses {
 func (sq *sqlBuilder) buildWhereClauses(sql string) string {
 	mcs := sq.Query.belongsToThroughClauses
 	for _, mc := range mcs {
-		sq.Query.Where(
-			fmt.Sprintf("%s.%s = ?", mc.Through.TableName(), mc.BelongsTo.associationName()),
-			mc.BelongsTo.ID(),
-		)
-		sq.Query.Where(
-			fmt.Sprintf("%s.id = %s.%s", sq.Model.TableName(), mc.Through.TableName(), sq.Model.associationName()),
-		)
+		sq.Query.Where(fmt.Sprintf("%s.%s = ?", mc.Through.TableName(), mc.BelongsTo.associationName()), mc.BelongsTo.ID())
+		sq.Query.Where(fmt.Sprintf("%s.id = %s.%s", sq.Model.TableName(), mc.Through.TableName(), sq.Model.associationName()))
 	}
 
 	wc := sq.Query.whereClauses
@@ -233,7 +220,7 @@ func (sq *sqlBuilder) buildOrderClauses(sql string) string {
 	if len(oc) > 0 {
 		orderSQL := oc.Join(", ")
 		if regexpMatchNames.MatchString(orderSQL) {
-			warningMsg := "Order clause(s) contains invalid characters: " + orderSQL
+			warningMsg := fmt.Sprintf("Order clause(s) contains invalid characters: %s", orderSQL)
 			log(logging.Warn, warningMsg)
 			return sql
 		}
@@ -256,27 +243,51 @@ func (sq *sqlBuilder) buildPaginationClauses(sql string) string {
 }
 
 // columnCache is used to prevent columns rebuilding.
-var (
-	columnCache      = map[string]columns.Columns{}
-	columnCacheMutex = sync.RWMutex{}
-)
+var columnCache = map[string]columns.Columns{}
+var columnCacheMutex = sync.RWMutex{}
+
+func cacheKey(val any) (string, bool) {
+	if val == nil {
+		return "", false
+	}
+	ty := reflect.TypeOf(val)
+	for ty.Kind() == reflect.Pointer ||
+		ty.Kind() == reflect.Slice ||
+		ty.Kind() == reflect.Array {
+		ty = ty.Elem()
+	}
+	if ty.Kind() != reflect.Struct {
+		return "", false
+	}
+
+	return cmp.Or(ty.PkgPath(), "builtin") + "." + ty.Name(), true
+}
 
 func (sq *sqlBuilder) buildColumns() columns.Columns {
 	tableName := sq.Model.TableName()
 	asName := sq.Model.Alias()
 	acl := len(sq.AddColumns)
 	if acl == 0 {
-		columnCacheMutex.RLock()
-		cols, ok := columnCache[tableName]
-		columnCacheMutex.RUnlock()
-		// if alias is the same, don't remake columns
-		if ok && cols.TableAlias == asName {
-			return cols
+		key, shouldCache := cacheKey(sq.Model.Value)
+
+		if shouldCache {
+			columnCacheMutex.RLock()
+			cols, ok := columnCache[key]
+			columnCacheMutex.RUnlock()
+
+			// if alias is the same, don't remake columns
+			if ok && cols.TableAlias == asName {
+				return cols
+			}
 		}
-		cols = columns.ForStructWithAlias(sq.Model.Value, tableName, asName, sq.Model.IDField())
-		columnCacheMutex.Lock()
-		columnCache[tableName] = cols
-		columnCacheMutex.Unlock()
+		cols := columns.ForStructWithAlias(sq.Model.Value, tableName, asName, sq.Model.IDField())
+
+		if shouldCache {
+			columnCacheMutex.Lock()
+			columnCache[key] = cols
+			columnCacheMutex.Unlock()
+		}
+
 		return cols
 	}
 

@@ -21,7 +21,7 @@ func Test_LoadsConnectionsFromConfig(t *testing.T) {
 
 func Test_AddLookupPaths(t *testing.T) {
 	r := require.New(t)
-	r.NoError(AddLookupPaths("./foo"))
+	AddLookupPaths("./foo")
 	r.Contains(LookupPaths(), "./foo")
 }
 

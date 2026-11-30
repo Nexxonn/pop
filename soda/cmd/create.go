@@ -1,27 +1,26 @@
-// Package cmd contains the command-line interface (CLI) commands for the soda tool, which is used for managing
-// databases with pop. It includes commands for creating databases, running migrations, and seeding data.
 package cmd
 
 import (
+	"github.com/nexxonn/pop/v6"
 	"github.com/spf13/cobra"
-
-	"github.com/gobuffalo/pop/v6"
 )
 
 var createCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Creates databases for you",
-	RunE: func(_ *cobra.Command, _ []string) error {
-		if !all {
-			return pop.CreateDB(getConn())
-		}
-		for _, conn := range pop.Connections {
-			err := pop.CreateDB(conn)
-			if err != nil {
-				return err
+	RunE: func(cmd *cobra.Command, args []string) error {
+		var err error
+		if all {
+			for _, conn := range pop.Connections {
+				err = pop.CreateDB(conn)
+				if err != nil {
+					return err
+				}
 			}
+		} else {
+			err = pop.CreateDB(getConn())
 		}
-		return nil
+		return err
 	},
 }
 

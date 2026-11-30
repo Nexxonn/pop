@@ -1,11 +1,10 @@
-//go:build sqlite
-
 package pop
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/require"
 )
@@ -35,9 +34,9 @@ func Test_Connection_Open_Close_Reopen(t *testing.T) {
 	})
 	r.NoError(err)
 
-	for range 2 {
+	for i := 0; i < 2; i++ {
 		r.NoError(c.Open())
-		r.NoError(c.Transaction(func(_ *Connection) error { return nil }))
+		r.NoError(c.Transaction(func(c *Connection) error { return nil }))
 		r.NoError(c.Close())
 	}
 }
@@ -122,24 +121,43 @@ func Test_Connection_Transaction(t *testing.T) {
 	require.NoError(t, c.Open())
 
 	t.Run("Success", func(t *testing.T) {
-		err = c.Transaction(func(_ *Connection) error {
+		err = c.Transaction(func(c *Connection) error {
 			return nil
 		})
 		require.NoError(t, err)
 	})
 
 	t.Run("Failed", func(t *testing.T) {
-		err = c.Transaction(func(_ *Connection) error {
-			return errors.New("failed")
+		err = c.Transaction(func(c *Connection) error {
+			return fmt.Errorf("failed")
 		})
 		require.ErrorContains(t, err, "failed")
 	})
 
 	t.Run("Panic", func(t *testing.T) {
 		require.PanicsWithValue(t, "inner function panic", func() {
-			_ = c.Transaction(func(_ *Connection) error {
+			_ = c.Transaction(func(c *Connection) error {
 				panic("inner function panic")
 			})
+		})
+	})
+
+	t.Run("context canceled", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			c, err := NewConnection(&ConnectionDetails{
+				URL: "sqlite://file::memory:?_fk=true",
+			})
+			require.NoError(t, err)
+			require.NoError(t, c.Open())
+			t.Cleanup(func() { _ = c.Close() })
+
+			ctx, cancel := context.WithCancel(t.Context())
+			err = c.WithContext(ctx).Transaction(func(c *Connection) error {
+				cancel()
+				synctest.Wait()
+				return c.RawQuery("SELECT 1").Exec()
+			})
+			require.ErrorIs(t, err, context.Canceled)
 		})
 	})
 }

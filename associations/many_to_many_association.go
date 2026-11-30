@@ -1,27 +1,26 @@
 package associations
 
 import (
-	"cmp"
 	"fmt"
 	"reflect"
 	"time"
 
 	"github.com/gobuffalo/flect"
 	"github.com/gofrs/uuid"
+	"github.com/nexxonn/pop/v6/internal/defaults"
 )
 
 type manyToManyAssociation struct {
-	*associationSkippable
-	*associationComposite
-
 	fieldType           reflect.Type
 	fieldValue          reflect.Value
 	model               reflect.Value
 	manyToManyTableName string
-	owner               any
+	owner               interface{}
 	fkID                string
 	orderBy             string
 	primaryID           string
+	*associationSkipable
+	*associationComposite
 }
 
 func init() {
@@ -42,7 +41,7 @@ func init() {
 			fkID:                p.popTags.Find("fk_id").Value,
 			orderBy:             p.popTags.Find("order_by").Value,
 			primaryID:           p.popTags.Find("primary_id").Value,
-			associationSkippable: &associationSkippable{
+			associationSkipable: &associationSkipable{
 				skipped: skipped,
 			},
 			associationComposite: &associationComposite{innerAssociations: p.innerAssociations},
@@ -54,9 +53,9 @@ func (m *manyToManyAssociation) Kind() reflect.Kind {
 	return m.fieldType.Kind()
 }
 
-func (m *manyToManyAssociation) Interface() any {
+func (m *manyToManyAssociation) Interface() interface{} {
 	val := reflect.New(m.fieldType.Elem())
-	if m.fieldValue.Kind() == reflect.Pointer {
+	if m.fieldValue.Kind() == reflect.Ptr {
 		m.fieldValue.Set(val)
 		return m.fieldValue.Interface()
 	}
@@ -73,8 +72,8 @@ func (m *manyToManyAssociation) Interface() any {
 
 // Constraint returns the content for a where clause, and the args
 // needed to execute it.
-func (m *manyToManyAssociation) Constraint() (string, []any) {
-	modelColumnID := cmp.Or(m.primaryID, fmt.Sprintf("%s%s", flect.Underscore(m.model.Type().Name()), "_id"))
+func (m *manyToManyAssociation) Constraint() (string, []interface{}) {
+	modelColumnID := defaults.String(m.primaryID, fmt.Sprintf("%s%s", flect.Underscore(m.model.Type().Name()), "_id"))
 
 	var columnFieldID string
 	i := reflect.Indirect(m.fieldValue)
@@ -82,23 +81,23 @@ func (m *manyToManyAssociation) Constraint() (string, []any) {
 	if i.Kind() == reflect.Slice || i.Kind() == reflect.Array {
 		t = t.Elem()
 	}
-	if t.Kind() == reflect.Pointer {
+	if t.Kind() == reflect.Ptr {
 		t = t.Elem()
 	}
-	columnFieldID = cmp.Or(m.fkID, fmt.Sprintf("%s%s", flect.Underscore(t.Name()), "_id"))
+	columnFieldID = defaults.String(m.fkID, fmt.Sprintf("%s%s", flect.Underscore(t.Name()), "_id"))
 
 	subQuery := fmt.Sprintf("select %s from %s where %s = ?", columnFieldID, m.manyToManyTableName, modelColumnID)
 	modelIDValue := m.model.FieldByName("ID").Interface()
 
-	return fmt.Sprintf("id in (%s)", subQuery), []any{modelIDValue}
+	return fmt.Sprintf("id in (%s)", subQuery), []interface{}{modelIDValue}
 }
 
 func (m *manyToManyAssociation) OrderBy() string {
 	return m.orderBy
 }
 
-func (m *manyToManyAssociation) BeforeInterface() any {
-	if m.fieldValue.Kind() == reflect.Pointer {
+func (m *manyToManyAssociation) BeforeInterface() interface{} {
+	if m.fieldValue.Kind() == reflect.Ptr {
 		return m.fieldValue.Interface()
 	}
 	return m.fieldValue.Addr().Interface()
@@ -121,7 +120,7 @@ func (m *manyToManyAssociation) Statements() []AssociationStatement {
 		columnFieldID = fmt.Sprintf("%s%s", flect.Underscore(i.Type().Name()), "_id")
 	}
 
-	for i := range m.fieldValue.Len() {
+	for i := 0; i < m.fieldValue.Len(); i++ {
 		v := m.fieldValue.Index(i)
 		manyIDValue := v.FieldByName("ID").Interface()
 		modelIDValue := m.model.FieldByName("ID").Interface()
@@ -132,37 +131,16 @@ func (m *manyToManyAssociation) Statements() []AssociationStatement {
 		}
 
 		associationStm := AssociationStatement{
-			Statement: fmt.Sprintf(
-				stm,
-				m.manyToManyTableName,
-				modelColumnID,
-				columnFieldID,
-				"created_at",
-				"updated_at",
-				m.manyToManyTableName,
-				modelColumnID,
-				columnFieldID,
-			),
-			Args: []any{modelIDValue, manyIDValue, time.Now(), time.Now(), modelIDValue, manyIDValue},
+			Statement: fmt.Sprintf(stm, m.manyToManyTableName, modelColumnID, columnFieldID, "created_at", "updated_at", m.manyToManyTableName, modelColumnID, columnFieldID),
+			Args:      []interface{}{modelIDValue, manyIDValue, time.Now(), time.Now(), modelIDValue, manyIDValue},
 		}
 
 		if m.model.FieldByName("ID").Type().Name() == "UUID" {
 			stm = "INSERT INTO %s (%s,%s,%s,%s,%s) SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT * FROM %s WHERE %s = ? AND %s = ?)"
 			id, _ := uuid.NewV4()
 			associationStm = AssociationStatement{
-				Statement: fmt.Sprintf(
-					stm,
-					m.manyToManyTableName,
-					"id",
-					modelColumnID,
-					columnFieldID,
-					"created_at",
-					"updated_at",
-					m.manyToManyTableName,
-					modelColumnID,
-					columnFieldID,
-				),
-				Args: []any{id, modelIDValue, manyIDValue, time.Now(), time.Now(), modelIDValue, manyIDValue},
+				Statement: fmt.Sprintf(stm, m.manyToManyTableName, "id", modelColumnID, columnFieldID, "created_at", "updated_at", m.manyToManyTableName, modelColumnID, columnFieldID),
+				Args:      []interface{}{id, modelIDValue, manyIDValue, time.Now(), time.Now(), modelIDValue, manyIDValue},
 			}
 		}
 

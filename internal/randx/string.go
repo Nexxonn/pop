@@ -1,21 +1,22 @@
-// Package randx provides functions for generating random data.
 package randx
 
 import (
-	"math/rand/v2"
+	"crypto/rand"
+	"math/big"
 )
 
-const (
-	letterBytes    = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-	letterBytesLen = len(letterBytes)
-)
+const letterBytes = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
-// String generates a random string with the given length.
+// String generates a random string with the given length, a-z, A-Z.
 func String(n int) string {
-	b := make([]byte, n)
-	for i := range b {
-		b[i] = letterBytes[rand.IntN(letterBytesLen)]
+	seq := make([]byte, n)
+	max := big.NewInt(int64(len(letterBytes)))
+	for i := range seq {
+		r, err := rand.Int(rand.Reader, max)
+		if err != nil {
+			panic(err)
+		}
+		seq[i] = letterBytes[r.Int64()]
 	}
-
-	return string(b)
+	return string(seq)
 }

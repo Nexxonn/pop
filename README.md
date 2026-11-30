@@ -1,11 +1,13 @@
 <p align="center"><img src="logo.png" width="150" height="150"></p>
 
 <p align="center">
-    <a href="https://pkg.go.dev/github.com/gobuffalo/pop/v6"><img src="https://godoc.org/github.com/gobuffalo/pop?status.svg" alt="GoDoc" /></a>
-    <a href="https://github.com/gobuffalo/pop/actions?query=workflow%3ATests+branch%3Amain"><img src="https://github.com/gobuffalo/pop/workflows/Tests/badge.svg" alt="Build Status" /></a>
+    <a href="https://pkg.go.dev/github.com/nexxonn/pop/v6"><img src="https://godoc.org/github.com/nexxonn/pop?status.svg" alt="GoDoc" /></a>
+    <a href="https://github.com/nexxonn/pop/actions?query=workflow%3ATests+branch%3Amain"><img src="https://github.com/nexxonn/pop/workflows/Tests/badge.svg" alt="Build Status" /></a>
 </p>
 
 # POP
+
+This is a fork of the gobuffalo/pop package, used by Nexxonn and not intended for public use.
 
 ## A Tasty Treat For All Your Database Needs
 
@@ -27,7 +29,6 @@ Want to know more? Take a look at the documentation!
 Please visit [http://gobuffalo.io](https://gobuffalo.io/docs/db/getting-started) for the latest documentation, examples, and more.
 
 ### Quick Start
-
 * [CLI Installation](https://gobuffalo.io/docs/db/toolbox)
 * [Configuration](https://gobuffalo.io/docs/db/configuration)
 

@@ -15,13 +15,15 @@ func Test_String(t *testing.T) {
 
 func Test_String_Parallel(t *testing.T) {
 	wg := sync.WaitGroup{}
-	for range 100 {
-		wg.Go(func() {
+	wg.Add(100)
+	for i := 0; i < 100; i++ {
+		go func() {
 			id := String(30)
 			if len(id) != 30 {
 				t.Fail()
 			}
-		})
+			wg.Done()
+		}()
 	}
 	wg.Wait()
 }

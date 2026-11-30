@@ -10,7 +10,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/gobuffalo/pop/v6/logging"
+	"github.com/nexxonn/pop/v6/logging"
 )
 
 var mrx = regexp.MustCompile(`^(\d+)_([^.]+)(\.[a-z0-9]+)?\.(up|down)\.(sql|fizz)$`)
@@ -56,7 +56,7 @@ func (m Migrator) UpLogOnly() error {
 				if !m.migrationIsCompatible(c.Dialect, mi) {
 					continue
 				}
-				exists, err := tx.Where("version = ?", mi.Version).Exists(mtn)
+				exists, err := c.Where("version = ?", mi.Version).Exists(mtn)
 				if err != nil {
 					return fmt.Errorf("problem checking for migration version %s: %w", mi.Version, err)
 				}
@@ -125,7 +125,7 @@ func (m Migrator) UpTo(step int) (applied int, err error) {
 		}
 		return nil
 	})
-	return applied, err
+	return
 }
 
 // Down runs pending "down" migrations and rolls back the
@@ -197,7 +197,7 @@ func CreateSchemaMigrations(c *Connection) error {
 	if err != nil {
 		return fmt.Errorf("could not open connection: %w", err)
 	}
-	_, err = c.Store.Exec("select * from " + mtn)
+	_, err = c.Store.Exec(fmt.Sprintf("select * from %s", mtn))
 	if err == nil {
 		return nil
 	}
@@ -258,7 +258,7 @@ func (m Migrator) DumpMigrationSchema() error {
 	}
 	err = c.Dialect.DumpSchema(f)
 	if err != nil {
-		_ = os.RemoveAll(schema)
+		os.RemoveAll(schema)
 		return err
 	}
 	return nil

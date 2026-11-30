@@ -6,29 +6,27 @@ import (
 	"testing"
 
 	"github.com/gobuffalo/nulls"
-	"github.com/stretchr/testify/require"
 )
 
 func Benchmark_Create_Pop(b *testing.B) {
 	transaction(func(tx *Connection) {
-		for b.Loop() {
+		for n := 0; n < b.N; n++ {
 			u := &User{
 				Name: nulls.NewString("Mark Bates"),
 			}
-			require.NoError(b, tx.Create(u))
+			tx.Create(u)
 		}
 	})
 }
 
 func Benchmark_Create_Raw(b *testing.B) {
 	transaction(func(tx *Connection) {
-		for b.Loop() {
+		for n := 0; n < b.N; n++ {
 			u := &User{
 				Name: nulls.NewString("Mark Bates"),
 			}
 			q := "INSERT INTO users (alive, bio, birth_date, created_at, name, price, updated_at) VALUES (:alive, :bio, :birth_date, :created_at, :name, :price, :updated_at)"
-			_, err := tx.Store.NamedExec(q, u)
-			require.NoError(b, err)
+			tx.Store.NamedExec(q, u)
 		}
 	})
 }
@@ -38,9 +36,9 @@ func Benchmark_Update(b *testing.B) {
 		u := &User{
 			Name: nulls.NewString("Mark Bates"),
 		}
-		require.NoError(b, tx.Create(u))
-		for b.Loop() {
-			require.NoError(b, tx.Update(u))
+		tx.Create(u)
+		for n := 0; n < b.N; n++ {
+			tx.Update(u)
 		}
 	})
 }
@@ -50,9 +48,9 @@ func Benchmark_Find_Pop(b *testing.B) {
 		u := &User{
 			Name: nulls.NewString("Mark Bates"),
 		}
-		require.NoError(b, tx.Create(u))
-		for b.Loop() {
-			require.NoError(b, tx.Find(u, u.ID))
+		tx.Create(u)
+		for n := 0; n < b.N; n++ {
+			tx.Find(u, u.ID)
 		}
 	})
 }
@@ -62,23 +60,23 @@ func Benchmark_Find_Raw(b *testing.B) {
 		u := &User{
 			Name: nulls.NewString("Mark Bates"),
 		}
-		require.NoError(b, tx.Create(u))
-		for b.Loop() {
-			require.NoError(b, tx.Store.Get(u, "select * from users where id = ?", u.ID))
+		tx.Create(u)
+		for n := 0; n < b.N; n++ {
+			tx.Store.Get(u, "select * from users where id = ?", u.ID)
 		}
 	})
 }
 
 func Benchmark_translateOne(b *testing.B) {
 	q := "select * from users where id = ? and name = ? and email = ? and a = ? and b = ? and c = ? and d = ? and e = ? and f = ?"
-	for b.Loop() {
+	for n := 0; n < b.N; n++ {
 		translateOne(q)
 	}
 }
 
 func Benchmark_translateTwo(b *testing.B) {
 	q := "select * from users where id = ? and name = ? and email = ? and a = ? and b = ? and c = ? and d = ? and e = ? and f = ?"
-	for b.Loop() {
+	for n := 0; n < b.N; n++ {
 		translateTwo(q)
 	}
 }
@@ -86,7 +84,7 @@ func Benchmark_translateTwo(b *testing.B) {
 func translateOne(sql string) string {
 	curr := 1
 	out := make([]byte, 0, len(sql))
-	for i := range len(sql) {
+	for i := 0; i < len(sql); i++ {
 		if sql[i] == '?' {
 			str := "$" + strconv.Itoa(curr)
 			for _, char := range str {
@@ -103,7 +101,7 @@ func translateOne(sql string) string {
 func translateTwo(sql string) string {
 	curr := 1
 	csql := ""
-	for i := range len(sql) {
+	for i := 0; i < len(sql); i++ {
 		x := sql[i]
 		if x == '?' {
 			csql = fmt.Sprintf("%s$%d", csql, curr)

@@ -1,19 +1,17 @@
 package pop
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/rsa"
-	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
 	"math/big"
-	"net"
 	"os"
 	"os/user"
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 
@@ -21,6 +19,8 @@ import (
 )
 
 func Test_PostgreSQL_ConnectionDetails_Values_Finalize(t *testing.T) {
+	r := require.New(t)
+
 	cd := &ConnectionDetails{
 		Dialect:  "postgres",
 		Database: "database",
@@ -30,145 +30,119 @@ func Test_PostgreSQL_ConnectionDetails_Values_Finalize(t *testing.T) {
 		Password: "pass#",
 	}
 	err := cd.Finalize()
-	require.NoError(t, err)
+	r.NoError(err)
 
 	p := &postgresql{commonDialect: commonDialect{ConnectionDetails: cd}}
 
-	require.Equal(t, "postgres://user:pass%23@host:1234/database?", p.URL())
+	r.Equal("postgres://user:pass%23@host:1234/database?", p.URL())
 }
 
 func Test_PostgreSQL_Connection_String(t *testing.T) {
+	r := require.New(t)
+
 	url := "host=host port=1234 dbname=database user=user password=pass#"
 	cd := &ConnectionDetails{
 		Dialect: "postgres",
 		URL:     url,
 	}
 	err := cd.Finalize()
+	r.NoError(err)
+
+	r.Equal(url, cd.URL)
+	r.Equal("postgres", cd.Dialect)
+	r.Equal("host", cd.Host)
+	r.Equal("pass#", cd.Password)
+	r.Equal("1234", cd.Port)
+	r.Equal("user", cd.User)
+	r.Equal("database", cd.Database)
+}
+
+func generateTestCerts(t *testing.T, dir string) (sslcert, sslkey, sslrootcert string) {
+	// Generate CA key pair
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 
-	require.Equal(t, url, cd.URL)
-	require.Equal(t, "postgres", cd.Dialect)
-	require.Equal(t, "host", cd.Host)
-	require.Equal(t, "pass#", cd.Password)
-	require.Equal(t, "1234", cd.Port)
-	require.Equal(t, "user", cd.User)
-	require.Equal(t, "database", cd.Database)
+	caTemplate := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "test-ca"},
+		NotBefore:             time.Now().Add(-time.Minute),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		KeyUsage:              x509.KeyUsageCertSign,
+		BasicConstraintsValid: true,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
+	require.NoError(t, err)
+
+	// Generate client key pair
+	clientKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+
+	clientTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(2),
+		Subject:      pkix.Name{CommonName: "test-client"},
+		NotBefore:    time.Now().Add(-time.Minute),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+	}
+	caCert, err := x509.ParseCertificate(caDER)
+	require.NoError(t, err)
+
+	clientDER, err := x509.CreateCertificate(rand.Reader, clientTemplate, caCert, &clientKey.PublicKey, caKey)
+	require.NoError(t, err)
+
+	// Marshal client private key to DER
+	clientKeyDER, err := x509.MarshalECPrivateKey(clientKey)
+	require.NoError(t, err)
+
+	// Write files
+	sslrootcert = filepath.Join(dir, "root.crt")
+	sslcert = filepath.Join(dir, "client.crt")
+	sslkey = filepath.Join(dir, "client.key")
+
+	writePEM(t, sslrootcert, "CERTIFICATE", caDER)
+	writePEM(t, sslcert, "CERTIFICATE", clientDER)
+	writePEM(t, sslkey, "EC PRIVATE KEY", clientKeyDER)
+
+	return sslcert, sslkey, sslrootcert
 }
 
-func genPrivateKey(tb testing.TB, caKeyPath string) *rsa.PrivateKey {
-	tb.Helper()
-
-	key, err := rsa.GenerateKey(rand.Reader, 4096)
-	require.NoError(tb, err)
-
-	f, err := os.Create(caKeyPath)
-	require.NoError(tb, err)
-	require.NoError(tb, pem.Encode(f, &pem.Block{
-		Type:  "RSA PRIVATE KEY",
-		Bytes: x509.MarshalPKCS1PrivateKey(key),
-	}))
-	require.NoError(tb, f.Close())
-	return key
-}
-
-func genCertificate(
-	tb testing.TB,
-	template, parent *x509.Certificate,
-	pub *rsa.PublicKey,
-	priv *rsa.PrivateKey,
-	path string,
-) {
-	tb.Helper()
-
-	caBytes, err := x509.CreateCertificate(rand.Reader, template, parent, pub, priv)
-	require.NoError(tb, err)
-
+func writePEM(t *testing.T, path, pemType string, der []byte) {
+	t.Helper()
 	f, err := os.Create(path)
-	require.NoError(tb, err)
+	require.NoError(t, err)
 	defer f.Close()
-	require.NoError(tb, pem.Encode(f, &pem.Block{
-		Type:  "CERTIFICATE",
-		Bytes: caBytes,
-	}))
-}
-
-func setupCerts(tb testing.TB, caKeyPath, caCertPath, serverKeyPath, serverCertPath string) {
-	tb.Helper()
-	snLimit := new(big.Int).Lsh(big.NewInt(1), 128) // 128-bit serial number limit
-
-	caKey := genPrivateKey(tb, caKeyPath)
-
-	caKeyBytes := x509.MarshalPKCS1PublicKey(&caKey.PublicKey)
-	caKeyHash := sha256.Sum256(caKeyBytes)
-	snCA, err := rand.Int(rand.Reader, snLimit)
-	require.NoError(tb, err)
-
-	caCert := &x509.Certificate{
-		SerialNumber:   snCA,
-		Subject:        pkix.Name{CommonName: "Test CA"},
-		SubjectKeyId:   caKeyHash[:],
-		AuthorityKeyId: caKeyHash[:],
-		NotBefore:      time.Now(),
-		NotAfter:       time.Now().Add(365 * 24 * time.Hour),
-		IsCA:           true,
-	}
-
-	genCertificate(tb, caCert, caCert, &caKey.PublicKey, caKey, caCertPath)
-
-	serverKey := genPrivateKey(tb, serverKeyPath)
-	serverKeyBytes := x509.MarshalPKCS1PublicKey(&serverKey.PublicKey)
-	serverKeyHash := sha256.Sum256(serverKeyBytes)
-	snServer, err := rand.Int(rand.Reader, snLimit)
-	require.NoError(tb, err)
-
-	serverCert := &x509.Certificate{
-		SerialNumber:   snServer,
-		Subject:        pkix.Name{CommonName: "Test DB"},
-		SubjectKeyId:   serverKeyHash[:],
-		AuthorityKeyId: caKeyHash[:],
-		IPAddresses:    []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback},
-		DNSNames:       []string{"localhost"},
-		NotBefore:      time.Now(),
-		NotAfter:       time.Now().Add(365 * 24 * time.Hour),
-	}
-	genCertificate(tb, serverCert, caCert, &serverKey.PublicKey, caKey, serverCertPath)
+	require.NoError(t, pem.Encode(f, &pem.Block{Type: pemType, Bytes: der}))
 }
 
 func Test_PostgreSQL_Connection_String_Options(t *testing.T) {
-	tempDir := t.TempDir()
-	caKeyPath := filepath.Join(tempDir, "ca.key")
-	caCertPath := filepath.Join(tempDir, "ca.crt")
-	serverKeyPath := filepath.Join(tempDir, "server.key")
-	serverCertPath := filepath.Join(tempDir, "server.crt")
-	setupCerts(t, caKeyPath, caCertPath, serverKeyPath, serverCertPath)
+	r := require.New(t)
 
-	url := fmt.Sprintf(
-		"host=host port=1234 dbname=database user=user password=pass# sslmode=disable "+
-			"fallback_application_name=test_app connect_timeout=10 sslcert=%s sslkey=%s sslrootcert=%s",
-		filepath.ToSlash(serverCertPath),
-		filepath.ToSlash(serverKeyPath),
-		filepath.ToSlash(caCertPath),
-	)
+	sslcert, sslkey, sslrootcert := generateTestCerts(t, t.TempDir())
+	url := fmt.Sprintf("host=host port=1234 dbname=database user=user password=pass# sslmode=disable fallback_application_name=test_app connect_timeout=10 sslcert=%s sslkey=%s sslrootcert=%s", sslcert, sslkey, sslrootcert)
 	cd := &ConnectionDetails{
 		Dialect: "postgres",
 		URL:     url,
 	}
-	require.NoError(t, cd.Finalize())
+	err := cd.Finalize()
+	r.NoError(err)
 
-	require.Equal(t, url, cd.URL)
+	r.Equal(url, cd.URL)
 
-	require.Equal(t, "disable", cd.Options["sslmode"])
-	require.Equal(t, "test_app", cd.Options["fallback_application_name"])
+	r.Equal("disable", cd.Options["sslmode"])
+	r.Equal("test_app", cd.Options["fallback_application_name"])
 }
 
 func Test_PostgreSQL_Connection_String_Without_User(t *testing.T) {
+	r := require.New(t)
+
 	url := "dbname=database"
 	cd := &ConnectionDetails{
 		Dialect: "postgres",
 		URL:     url,
 	}
 	err := cd.Finalize()
-	require.NoError(t, err)
+	r.NoError(err)
 
 	uc := os.Getenv("PGUSER")
 	if uc == "" {
@@ -178,41 +152,47 @@ func Test_PostgreSQL_Connection_String_Without_User(t *testing.T) {
 		}
 	}
 
-	require.Equal(t, url, cd.URL)
-	require.Equal(t, "postgres", cd.Dialect)
+	r.Equal(url, cd.URL)
+	r.Equal("postgres", cd.Dialect)
 
 	var foundHost bool
-	if slices.Contains([]string{
-		"/var/run/postgresql",
-		"/private/tmp",
-		"/tmp",
-		"localhost",
-	}, cd.Host) {
-		foundHost = true
+	for _, host := range []string{
+		"/var/run/postgresql", // Debian
+		"/private/tmp",        // OSX - homebrew
+		"/tmp",                // standard PostgreSQL
+		"localhost",           // Windows does not do sockets
+	} {
+		if cd.Host == host {
+			foundHost = true
+			break
+		}
 	}
-	require.True(t, foundHost, `Got host: "%s"`, cd.Host)
+	r.True(foundHost, `Got host: "%s"`, cd.Host)
 
-	require.Equal(t, os.Getenv("PGPASSWORD"), cd.Password)
-	require.Equal(t, portPostgreSQL, cd.Port) // fallback
-	require.Equal(t, uc, cd.User)
-	require.Equal(t, "database", cd.Database)
+	r.Equal(os.Getenv("PGPASSWORD"), cd.Password)
+	r.Equal(portPostgreSQL, cd.Port) // fallback
+	r.Equal(uc, cd.User)
+	r.Equal("database", cd.Database)
 }
 
 func Test_PostgreSQL_Connection_String_Failure(t *testing.T) {
+	r := require.New(t)
+
 	url := "abc"
 	cd := &ConnectionDetails{
 		Dialect: "postgres",
 		URL:     url,
 	}
 	err := cd.Finalize()
-	require.Error(t, err)
-	require.Equal(t, "postgres", cd.Dialect)
+	r.Error(err)
+	r.Equal("postgres", cd.Dialect)
 }
 
 func Test_PostgreSQL_Quotable(t *testing.T) {
+	r := require.New(t)
 	p := postgresql{}
 
-	require.Equal(t, `"table_name"`, p.Quote("table_name"))
-	require.Equal(t, `"schema"."table_name"`, p.Quote("schema.table_name"))
-	require.Equal(t, `"schema"."table name"`, p.Quote(`"schema"."table name"`))
+	r.Equal(`"table_name"`, p.Quote("table_name"))
+	r.Equal(`"schema"."table_name"`, p.Quote("schema.table_name"))
+	r.Equal(`"schema"."table name"`, p.Quote(`"schema"."table name"`))
 }

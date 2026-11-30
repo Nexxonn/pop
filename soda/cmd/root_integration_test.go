@@ -1,12 +1,16 @@
 package cmd
 
 import (
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
 
 func Test_RootCmd_Environment(t *testing.T) {
+	oldEnv := os.Getenv("GO_ENV")
+	defer os.Setenv("GO_ENV", oldEnv)
+
 	r := require.New(t)
 	c := RootCmd
 
@@ -18,7 +22,7 @@ func Test_RootCmd_Environment(t *testing.T) {
 
 	// Override with GO_ENV
 	c.SetArgs([]string{"help"})
-	t.Setenv("GO_ENV", "test")
+	os.Setenv("GO_ENV", "test")
 	err = c.Execute()
 	r.NoError(err)
 	r.Equal("test", env)
@@ -29,7 +33,7 @@ func Test_RootCmd_Environment(t *testing.T) {
 		"production",
 		"help",
 	})
-	t.Setenv("GO_ENV", "test")
+	os.Setenv("GO_ENV", "test")
 	err = c.Execute()
 	r.NoError(err)
 	r.Equal("production", env)
@@ -41,7 +45,7 @@ func Test_RootCmd_Environment(t *testing.T) {
 		"--env",
 		"production",
 	})
-	t.Setenv("GO_ENV", "test")
+	os.Setenv("GO_ENV", "test")
 	err = c.Execute()
 	r.NoError(err)
 	r.Equal("production", env)

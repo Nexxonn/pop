@@ -1,30 +1,26 @@
 package pop
 
 import (
-	"cmp"
+	"context"
 	"database/sql"
 	"fmt"
 	"io"
 	"net/url"
 	"os/exec"
-	"strconv"
 	"sync"
 
 	"github.com/gobuffalo/fizz"
 	"github.com/gobuffalo/fizz/translators"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jmoiron/sqlx"
-
+	"github.com/jackc/pgx/v5"
 	_ "github.com/jackc/pgx/v5/stdlib" // Load pgx driver
-
-	"github.com/gobuffalo/pop/v6/columns"
-	"github.com/gobuffalo/pop/v6/logging"
+	"github.com/jmoiron/sqlx"
+	"github.com/nexxonn/pop/v6/columns"
+	"github.com/nexxonn/pop/v6/internal/defaults"
+	"github.com/nexxonn/pop/v6/logging"
 )
 
-const (
-	namePostgreSQL = "postgres"
-	portPostgreSQL = "5432"
-)
+const namePostgreSQL = "postgres"
+const portPostgreSQL = "5432"
 
 func init() {
 	AvailableDialects = append(AvailableDialects, namePostgreSQL)
@@ -40,7 +36,6 @@ var _ dialect = &postgresql{}
 
 type postgresql struct {
 	commonDialect
-
 	translateCache map[string]string
 	mu             sync.Mutex
 }
@@ -68,19 +63,9 @@ func (p *postgresql) Create(c *Connection, model *Model, cols columns.Columns) e
 		w := cols.Writeable()
 		var query string
 		if len(w.Cols) > 0 {
-			query = fmt.Sprintf(
-				"INSERT INTO %s (%s) VALUES (%s) RETURNING %s",
-				p.Quote(model.TableName()),
-				w.QuotedString(p),
-				w.SymbolizedString(),
-				model.IDField(),
-			)
+			query = fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s) RETURNING %s", p.Quote(model.TableName()), w.QuotedString(p), w.SymbolizedString(), model.IDField())
 		} else {
-			query = fmt.Sprintf(
-				"INSERT INTO %s DEFAULT VALUES RETURNING %s",
-				p.Quote(model.TableName()),
-				model.IDField(),
-			)
+			query = fmt.Sprintf("INSERT INTO %s DEFAULT VALUES RETURNING %s", p.Quote(model.TableName()), model.IDField())
 		}
 		txlog(logging.SQL, c, query, model.Value)
 		rows, err := c.Store.NamedQueryContext(model.ctx, query, model.Value)
@@ -94,7 +79,7 @@ func (p *postgresql) Create(c *Connection, model *Model, cols columns.Columns) e
 			}
 			return fmt.Errorf("named insert: %w", sql.ErrNoRows)
 		}
-		var id any
+		var id interface{}
 		if err := rows.Scan(&id); err != nil {
 			return fmt.Errorf("named insert: scan: %w", err)
 		}
@@ -116,9 +101,7 @@ func (p *postgresql) UpdateQuery(c *Connection, model *Model, cols columns.Colum
 }
 
 func (p *postgresql) Destroy(c *Connection, model *Model) error {
-	stmt := p.TranslateSQL(
-		fmt.Sprintf("DELETE FROM %s AS %s WHERE %s", p.Quote(model.TableName()), model.Alias(), model.WhereID()),
-	)
+	stmt := p.TranslateSQL(fmt.Sprintf("DELETE FROM %s AS %s WHERE %s", p.Quote(model.TableName()), model.Alias(), model.WhereID()))
 	_, err := genericExec(c, stmt, model.ID())
 	if err != nil {
 		return err
@@ -142,12 +125,12 @@ func (p *postgresql) CreateDB() error {
 	// createdb -h db -p 5432 -U postgres enterprise_development
 	deets := p.ConnectionDetails
 
-	db, err := openPotentiallyInstrumentedConnection(p, p.urlWithoutDb())
+	db, _, err := openPotentiallyInstrumentedConnection(context.Background(), p, p.urlWithoutDB())
 	if err != nil {
 		return fmt.Errorf("error creating PostgreSQL database %s: %w", deets.Database, err)
 	}
 	defer db.Close()
-	query := "CREATE DATABASE " + p.Quote(deets.Database)
+	query := fmt.Sprintf("CREATE DATABASE %s", p.Quote(deets.Database))
 	log(logging.SQL, query)
 
 	_, err = db.Exec(query)
@@ -162,12 +145,12 @@ func (p *postgresql) CreateDB() error {
 func (p *postgresql) DropDB() error {
 	deets := p.ConnectionDetails
 
-	db, err := openPotentiallyInstrumentedConnection(p, p.urlWithoutDb())
+	db, _, err := openPotentiallyInstrumentedConnection(context.Background(), p, p.urlWithoutDB())
 	if err != nil {
 		return fmt.Errorf("error dropping PostgreSQL database %s: %w", deets.Database, err)
 	}
 	defer db.Close()
-	query := "DROP DATABASE " + p.Quote(deets.Database)
+	query := fmt.Sprintf("DROP DATABASE %s", p.Quote(deets.Database))
 	log(logging.SQL, query)
 
 	_, err = db.Exec(query)
@@ -188,10 +171,10 @@ func (p *postgresql) URL() string {
 	return fmt.Sprintf(s, c.User, url.QueryEscape(c.Password), c.Host, c.Port, c.Database, c.OptionsString(""))
 }
 
-func (p *postgresql) urlWithoutDb() string {
+func (p *postgresql) urlWithoutDB() string {
 	c := p.ConnectionDetails
 	// https://github.com/gobuffalo/buffalo/issues/836
-	// If the db is not precised, postgresql takes the username as the database to connect on.
+	// If the db is not specified, postgresql takes the username as the database to connect on.
 	// To avoid a connection problem if the user db is not here, we use the default "postgres"
 	// db, just like the other client tools do.
 	s := "postgres://%s:%s@%s:%s/postgres?%s"
@@ -220,7 +203,7 @@ func (p *postgresql) FizzTranslator() fizz.Translator {
 }
 
 func (p *postgresql) DumpSchema(w io.Writer) error {
-	cmd := exec.Command("pg_dump", "-s", "--dbname="+p.URL())
+	cmd := exec.Command("pg_dump", "-s", fmt.Sprintf("--dbname=%s", p.URL()))
 	return genericDumpSchema(p.Details(), cmd, w)
 }
 
@@ -244,10 +227,10 @@ func newPostgreSQL(deets *ConnectionDetails) (dialect, error) {
 }
 
 // urlParserPostgreSQL parses the options the same way jackc/pgconn does:
-// https://pkg.go.dev/github.com/jackc/pgx/v5/pgconn#ParseConfig
+// https://pkg.go.dev/github.com/jackc/pgx/v5#ParseConfig
 // After parsed, they are set to ConnectionDetails instance
 func urlParserPostgreSQL(cd *ConnectionDetails) error {
-	conf, err := pgconn.ParseConfig(cd.URL)
+	conf, err := pgx.ParseConfig(cd.URL)
 	if err != nil {
 		return err
 	}
@@ -256,7 +239,7 @@ func urlParserPostgreSQL(cd *ConnectionDetails) error {
 	cd.Host = conf.Host
 	cd.User = conf.User
 	cd.Password = conf.Password
-	cd.Port = strconv.FormatUint(uint64(conf.Port), 10)
+	cd.Port = fmt.Sprintf("%d", conf.Port)
 
 	options := []string{"fallback_application_name"}
 	for i := range options {
@@ -273,7 +256,7 @@ func urlParserPostgreSQL(cd *ConnectionDetails) error {
 }
 
 func finalizerPostgreSQL(cd *ConnectionDetails) {
-	cd.Port = cmp.Or(cd.Port, portPostgreSQL)
+	cd.Port = defaults.String(cd.Port, portPostgreSQL)
 }
 
 const pgTruncate = `DO

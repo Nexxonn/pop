@@ -1,7 +1,6 @@
 package pop
 
 import (
-	"cmp"
 	"fmt"
 	"reflect"
 	"regexp"
@@ -10,8 +9,8 @@ import (
 	"github.com/gobuffalo/flect"
 	"github.com/jmoiron/sqlx"
 	"github.com/jmoiron/sqlx/reflectx"
-
-	"github.com/gobuffalo/pop/v6/logging"
+	"github.com/nexxonn/pop/v6/internal/defaults"
+	"github.com/nexxonn/pop/v6/logging"
 )
 
 var validFieldRegexp = regexp.MustCompile(`^(([a-zA-Z0-9]*)(\.[a-zA-Z0-9]+)?)+$`)
@@ -38,7 +37,6 @@ func NewAssociationMetaInfo(fi *reflectx.FieldInfo) *AssociationMetaInfo {
 // database.
 type ModelMetaInfo struct {
 	*reflectx.StructMap
-
 	Model        *Model
 	mapper       *reflectx.Mapper
 	nestedFields map[string][]string
@@ -60,7 +58,7 @@ func (mmi *ModelMetaInfo) init() {
 func (mmi *ModelMetaInfo) iterate(fn func(reflect.Value)) {
 	modelValue := reflect.Indirect(reflect.ValueOf(mmi.Model.Value))
 	if modelValue.Kind() == reflect.Slice || modelValue.Kind() == reflect.Array {
-		for i := range modelValue.Len() {
+		for i := 0; i < modelValue.Len(); i++ {
 			fn(modelValue.Index(i))
 		}
 		return
@@ -88,11 +86,7 @@ func (mmi *ModelMetaInfo) preloadFields(fields ...string) ([]*reflectx.FieldInfo
 	var preloadFields []*reflectx.FieldInfo
 	for _, f := range fields {
 		if !validFieldRegexp.MatchString(f) {
-			return preloadFields, fmt.Errorf(
-				"association field '%s' does not match the format %s",
-				f,
-				"'<field>' or '<field>.<nested-field>'",
-			)
+			return preloadFields, fmt.Errorf("association field '%s' does not match the format %s", f, "'<field>' or '<field>.<nested-field>'")
 		}
 		if strings.Contains(f, ".") {
 			fname := f[:strings.Index(f, ".")]
@@ -129,7 +123,7 @@ type AssociationMetaInfo struct {
 
 func (ami *AssociationMetaInfo) init() {
 	mapper := reflectx.NewMapper("")
-	t := reflectx.Deref(ami.Field.Type)
+	t := reflectx.Deref(ami.FieldInfo.Field.Type)
 	if t.Kind() == reflect.Slice || t.Kind() == reflect.Array {
 		t = reflectx.Deref(t.Elem())
 	}
@@ -167,12 +161,12 @@ func (ami *AssociationMetaInfo) fkName() string {
 	}
 	fkName := fmt.Sprintf("%s%s", flect.Underscore(flect.Singularize(t.Name())), "_id")
 	fkNameTag := flect.Underscore(ami.Field.Tag.Get("fk_id"))
-	return cmp.Or(fkNameTag, fkName)
+	return defaults.String(fkNameTag, fkName)
 }
 
 // preload is the query mode used to load associations from database
 // similar to the active record default approach on Rails.
-func preload(tx *Connection, model any, fields ...string) error {
+func preload(tx *Connection, model interface{}, fields ...string) error {
 	mmi := NewModelMetaInfo(NewModel(model, tx.Context()))
 
 	preloadFields, err := mmi.preloadFields(fields...)
@@ -231,14 +225,11 @@ func isFieldAssociation(field reflect.StructField) bool {
 func preloadHasMany(tx *Connection, asoc *AssociationMetaInfo, mmi *ModelMetaInfo) error {
 	// 1) get all associations ids.
 	// 1.1) In here I pick ids from model meta info directly.
-	ids := []any{}
-	err := mmi.Model.iterate(func(m *Model) error {
+	ids := []interface{}{}
+	mmi.Model.iterate(func(m *Model) error {
 		ids = append(ids, m.ID())
 		return nil
 	})
-	if err != nil {
-		return err
-	}
 
 	if len(ids) == 0 {
 		return nil
@@ -260,7 +251,7 @@ func preloadHasMany(tx *Connection, asoc *AssociationMetaInfo, mmi *ModelMetaInf
 		q.Order(asoc.Field.Tag.Get("order_by"))
 	}
 
-	err = q.Where(fk+" in (?)", ids).All(slice.Interface())
+	err := q.Where(fmt.Sprintf("%s in (?)", fk), ids).All(slice.Interface())
 	if err != nil {
 		return err
 	}
@@ -277,7 +268,7 @@ func preloadHasMany(tx *Connection, asoc *AssociationMetaInfo, mmi *ModelMetaInf
 	// 3) iterate over every model and fill it with the assoc.
 	foreignField := asoc.getDBFieldTaggedWith(fk)
 	mmi.iterate(func(mvalue reflect.Value) {
-		for i := range slice.Elem().Len() {
+		for i := 0; i < slice.Elem().Len(); i++ {
 			asocValue := slice.Elem().Index(i)
 			valueField := reflect.Indirect(mmi.mapper.FieldByName(asocValue, foreignField.Path))
 			if mmi.mapper.FieldByName(mvalue, "ID").Interface() == valueField.Interface() ||
@@ -287,12 +278,12 @@ func preloadHasMany(tx *Connection, asoc *AssociationMetaInfo, mmi *ModelMetaInf
 				// FieldByName will initialize the value. It is important that this happens AFTER
 				// we checked whether the field should be set. Otherwise, we'll set a zero value!
 				//
-				// This is most likely the reason for https://github.com/gobuffalo/pop/issues/139
+				// This is most likely the reason for https://github.com/nexxonn/pop/issues/139
 				modelAssociationField := mmi.mapper.FieldByName(mvalue, asoc.Name)
 				switch {
 				case modelAssociationField.Kind() == reflect.Slice || modelAssociationField.Kind() == reflect.Array:
 					modelAssociationField.Set(reflect.Append(modelAssociationField, asocValue))
-				case modelAssociationField.Kind() == reflect.Pointer:
+				case modelAssociationField.Kind() == reflect.Ptr:
 					modelAssociationField.Elem().Set(reflect.Append(modelAssociationField.Elem(), asocValue))
 				default:
 					modelAssociationField.Set(asocValue)
@@ -306,14 +297,11 @@ func preloadHasMany(tx *Connection, asoc *AssociationMetaInfo, mmi *ModelMetaInf
 
 func preloadHasOne(tx *Connection, asoc *AssociationMetaInfo, mmi *ModelMetaInfo) error {
 	// 1) get all associations ids.
-	ids := []any{}
-	err := mmi.Model.iterate(func(m *Model) error {
+	ids := []interface{}{}
+	mmi.Model.iterate(func(m *Model) error {
 		ids = append(ids, m.ID())
 		return nil
 	})
-	if err != nil {
-		return err
-	}
 
 	if len(ids) == 0 {
 		return nil
@@ -330,7 +318,7 @@ func preloadHasOne(tx *Connection, asoc *AssociationMetaInfo, mmi *ModelMetaInfo
 	q.eagerFields = []string{}
 
 	slice := asoc.toSlice()
-	err = q.Where(fk+" in (?)", ids).All(slice.Interface())
+	err := q.Where(fmt.Sprintf("%s in (?)", fk), ids).All(slice.Interface())
 	if err != nil {
 		return err
 	}
@@ -347,27 +335,21 @@ func preloadHasOne(tx *Connection, asoc *AssociationMetaInfo, mmi *ModelMetaInfo
 	//  3) iterate over every model and fill it with the assoc.
 	foreignField := asoc.getDBFieldTaggedWith(fk)
 	mmi.iterate(func(mvalue reflect.Value) {
-		for i := range slice.Elem().Len() {
+		for i := 0; i < slice.Elem().Len(); i++ {
 			asocValue := slice.Elem().Index(i)
-			if mmi.mapper.FieldByName(mvalue, "ID").
-				Interface() ==
-				mmi.mapper.FieldByName(asocValue, foreignField.Path).
-					Interface() ||
-				reflect.DeepEqual(
-					mmi.mapper.FieldByName(mvalue, "ID"),
-					mmi.mapper.FieldByName(asocValue, foreignField.Path),
-				) {
+			if mmi.mapper.FieldByName(mvalue, "ID").Interface() == mmi.mapper.FieldByName(asocValue, foreignField.Path).Interface() ||
+				reflect.DeepEqual(mmi.mapper.FieldByName(mvalue, "ID"), mmi.mapper.FieldByName(asocValue, foreignField.Path)) {
 				// IMPORTANT
 				//
 				// FieldByName will initialize the value. It is important that this happens AFTER
 				// we checked whether the field should be set. Otherwise, we'll set a zero value!
 				//
-				// This is most likely the reason for https://github.com/gobuffalo/pop/issues/139
+				// This is most likely the reason for https://github.com/nexxonn/pop/issues/139
 				modelAssociationField := mmi.mapper.FieldByName(mvalue, asoc.Name)
 				switch {
 				case modelAssociationField.Kind() == reflect.Slice || modelAssociationField.Kind() == reflect.Array:
 					modelAssociationField.Set(reflect.Append(modelAssociationField, asocValue))
-				case modelAssociationField.Kind() == reflect.Pointer:
+				case modelAssociationField.Kind() == reflect.Ptr:
 					modelAssociationField.Elem().Set(asocValue)
 				default:
 					modelAssociationField.Set(asocValue)
@@ -386,7 +368,7 @@ func preloadBelongsTo(tx *Connection, asoc *AssociationMetaInfo, mmi *ModelMetaI
 		fi = mmi.getDBFieldTaggedWith(fmt.Sprintf("%s%s", flect.Underscore(asoc.Path), "_id"))
 	}
 
-	fkids := []any{}
+	fkids := []interface{}{}
 	mmi.iterate(func(val reflect.Value) {
 		if !isFieldNilPtr(val, fi) {
 			fkids = append(fkids, mmi.mapper.FieldByName(val, fi.Path).Interface())
@@ -405,7 +387,7 @@ func preloadBelongsTo(tx *Connection, asoc *AssociationMetaInfo, mmi *ModelMetaI
 	q.eagerFields = []string{}
 
 	slice := asoc.toSlice()
-	err := q.Where(fk+" in (?)", fkids).All(slice.Interface())
+	err := q.Where(fmt.Sprintf("%s in (?)", fk), fkids).All(slice.Interface())
 	if err != nil {
 		return err
 	}
@@ -424,7 +406,7 @@ func preloadBelongsTo(tx *Connection, asoc *AssociationMetaInfo, mmi *ModelMetaI
 		if isFieldNilPtr(mvalue, fi) {
 			return
 		}
-		for i := range slice.Elem().Len() {
+		for i := 0; i < slice.Elem().Len(); i++ {
 			asocValue := slice.Elem().Index(i)
 			fkField := reflect.Indirect(mmi.mapper.FieldByName(mvalue, fi.Path))
 			field := mmi.mapper.FieldByName(asocValue, "ID")
@@ -434,12 +416,12 @@ func preloadBelongsTo(tx *Connection, asoc *AssociationMetaInfo, mmi *ModelMetaI
 				// FieldByName will initialize the value. It is important that this happens AFTER
 				// we checked whether the field should be set. Otherwise, we'll set a zero value!
 				//
-				// This is most likely the reason for https://github.com/gobuffalo/pop/issues/139
+				// This is most likely the reason for https://github.com/nexxonn/pop/issues/139
 				modelAssociationField := mmi.mapper.FieldByName(mvalue, asoc.Name)
 				switch {
 				case modelAssociationField.Kind() == reflect.Slice || modelAssociationField.Kind() == reflect.Array:
 					modelAssociationField.Set(reflect.Append(modelAssociationField, asocValue))
-				case modelAssociationField.Kind() == reflect.Pointer:
+				case modelAssociationField.Kind() == reflect.Ptr:
 					modelAssociationField.Elem().Set(asocValue)
 				default:
 					modelAssociationField.Set(asocValue)
@@ -454,14 +436,11 @@ func preloadBelongsTo(tx *Connection, asoc *AssociationMetaInfo, mmi *ModelMetaI
 func preloadManyToMany(tx *Connection, asoc *AssociationMetaInfo, mmi *ModelMetaInfo) error {
 	// 1) get all associations ids.
 	// 1.1) In here I pick ids from model meta info directly.
-	ids := []any{}
-	err := mmi.Model.iterate(func(m *Model) error {
+	ids := []interface{}{}
+	mmi.Model.iterate(func(m *Model) error {
 		ids = append(ids, m.ID())
 		return nil
 	})
-	if err != nil {
-		return err
-	}
 
 	if len(ids) == 0 {
 		return nil
@@ -478,13 +457,7 @@ func preloadManyToMany(tx *Connection, asoc *AssociationMetaInfo, mmi *ModelMeta
 		manyToManyTableName = strings.TrimSpace(manyToManyTableName[:strings.Index(manyToManyTableName, ":")])
 	}
 
-	sql := fmt.Sprintf(
-		"SELECT %s, %s FROM %s WHERE %s in (?)",
-		modelAssociationName,
-		assocFkName,
-		manyToManyTableName,
-		modelAssociationName,
-	)
+	sql := fmt.Sprintf("SELECT %s, %s FROM %s WHERE %s in (?)", modelAssociationName, assocFkName, manyToManyTableName, modelAssociationName)
 	sql, args, _ := sqlx.In(sql, ids)
 	sql = tx.Dialect.TranslateSQL(sql)
 
@@ -499,8 +472,8 @@ func preloadManyToMany(tx *Connection, asoc *AssociationMetaInfo, mmi *ModelMeta
 		return err
 	}
 
-	mapAssoc := map[string][]any{}
-	fkids := []any{}
+	mapAssoc := map[string][]interface{}{}
+	fkids := []interface{}{}
 	for rows.Next() {
 		row, err := rows.SliceScan()
 		if err != nil {
@@ -522,10 +495,6 @@ func preloadManyToMany(tx *Connection, asoc *AssociationMetaInfo, mmi *ModelMeta
 		return err
 	}
 
-	if len(fkids) == 0 {
-		return nil
-	}
-
 	q := tx.Q()
 	q.eager = false
 	q.eagerFields = []string{}
@@ -535,10 +504,7 @@ func preloadManyToMany(tx *Connection, asoc *AssociationMetaInfo, mmi *ModelMeta
 	}
 
 	slice := asoc.toSlice()
-	err = q.Where("id in (?)", fkids).All(slice.Interface())
-	if err != nil {
-		return err
-	}
+	q.Where("id in (?)", fkids).All(slice.Interface())
 
 	// 2.2) load all nested associations from this assoc.
 	if asocNestedFields, ok := mmi.nestedFields[asoc.Path]; ok {
@@ -552,23 +518,17 @@ func preloadManyToMany(tx *Connection, asoc *AssociationMetaInfo, mmi *ModelMeta
 	// 3) iterate over every model and fill it with the assoc.
 	mmi.iterate(func(mvalue reflect.Value) {
 		id := mmi.mapper.FieldByName(mvalue, "ID").Interface()
-		if assocFkIDs, ok := mapAssoc[fmt.Sprintf("%v", id)]; ok {
-			for i := range slice.Elem().Len() {
+		if assocFkIds, ok := mapAssoc[fmt.Sprintf("%v", id)]; ok {
+			for i := 0; i < slice.Elem().Len(); i++ {
 				asocValue := slice.Elem().Index(i)
-				for _, fkid := range assocFkIDs {
-					if fmt.Sprintf(
-						"%v",
-						fkid,
-					) == fmt.Sprintf(
-						"%v",
-						mmi.mapper.FieldByName(asocValue, "ID").Interface(),
-					) {
+				for _, fkid := range assocFkIds {
+					if fmt.Sprintf("%v", fkid) == fmt.Sprintf("%v", mmi.mapper.FieldByName(asocValue, "ID").Interface()) {
 						// IMPORTANT
 						//
 						// FieldByName will initialize the value. It is important that this happens AFTER
 						// we checked whether the field should be set. Otherwise, we'll set a zero value!
 						//
-						// This is most likely the reason for https://github.com/gobuffalo/pop/issues/139
+						// This is most likely the reason for https://github.com/nexxonn/pop/issues/139
 						modelAssociationField := mmi.mapper.FieldByName(mvalue, asoc.Name)
 						modelAssociationField.Set(reflect.Append(modelAssociationField, asocValue))
 					}
@@ -582,5 +542,5 @@ func preloadManyToMany(tx *Connection, asoc *AssociationMetaInfo, mmi *ModelMeta
 
 func isFieldNilPtr(val reflect.Value, fi *reflectx.FieldInfo) bool {
 	fieldValue := reflectx.FieldByIndexesReadOnly(val, fi.Index)
-	return fieldValue.Kind() == reflect.Pointer && fieldValue.IsNil()
+	return fieldValue.Kind() == reflect.Ptr && fieldValue.IsNil()
 }

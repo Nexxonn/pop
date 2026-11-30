@@ -10,11 +10,10 @@ import (
 	"github.com/gobuffalo/genny/v2"
 	"github.com/gobuffalo/genny/v2/gogen"
 	"github.com/gobuffalo/logger"
+	"github.com/nexxonn/pop/v6"
+	"github.com/nexxonn/pop/v6/genny/fizz/ctable"
+	gmodel "github.com/nexxonn/pop/v6/genny/model"
 	"github.com/spf13/cobra"
-
-	"github.com/gobuffalo/pop/v6"
-	"github.com/gobuffalo/pop/v6/genny/fizz/ctable"
-	gmodel "github.com/gobuffalo/pop/v6/genny/model"
 )
 
 var modelCmdConfig struct {
@@ -25,22 +24,10 @@ var modelCmdConfig struct {
 }
 
 func init() {
-	ModelCmd.Flags().StringVarP(
-		&modelCmdConfig.StructTag, "struct-tag", "", "json",
-		"sets the struct tags for model (xml/json/jsonapi)",
-	)
-	ModelCmd.Flags().StringVarP(
-		&modelCmdConfig.MigrationType, "migration-type", "", "fizz",
-		"sets the type of migration files for model (sql or fizz)",
-	)
-	ModelCmd.Flags().BoolVarP(
-		&modelCmdConfig.SkipMigration, "skip-migration", "s", false,
-		"Skip creating a new fizz migration for this model.",
-	)
-	ModelCmd.Flags().StringVarP(
-		&modelCmdConfig.ModelPath, "models-path", "", "models",
-		"the path the model will be created in",
-	)
+	ModelCmd.Flags().StringVarP(&modelCmdConfig.StructTag, "struct-tag", "", "json", "sets the struct tags for model (xml/json/jsonapi)")
+	ModelCmd.Flags().StringVarP(&modelCmdConfig.MigrationType, "migration-type", "", "fizz", "sets the type of migration files for model (sql or fizz)")
+	ModelCmd.Flags().BoolVarP(&modelCmdConfig.SkipMigration, "skip-migration", "s", false, "Skip creating a new fizz migration for this model.")
+	ModelCmd.Flags().StringVarP(&modelCmdConfig.ModelPath, "models-path", "", "models", "the path the model will be created in")
 }
 
 // ModelCmd is the cmd to generate a model
@@ -83,9 +70,7 @@ var ModelCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if err := run.With(g); err != nil {
-			return err
-		}
+		run.With(g)
 
 		// format generated go files
 		pwd, _ := os.Getwd()
@@ -93,17 +78,13 @@ var ModelCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if err := run.With(g); err != nil {
-			return err
-		}
+		run.With(g)
 
 		// generated modules may have new dependencies
 		if _, err := os.Stat("go.mod"); err == nil {
 			g = genny.New()
 			g.Command(exec.Command("go", "mod", "tidy"))
-			if err := run.With(g); err != nil {
-				return err
-			}
+			run.With(g)
 		}
 
 		// Mount migrations generator
@@ -135,9 +116,7 @@ var ModelCmd = &cobra.Command{
 			if err != nil {
 				return err
 			}
-			if err := run.With(g); err != nil {
-				return err
-			}
+			run.With(g)
 		}
 
 		return run.Run()

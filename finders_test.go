@@ -42,7 +42,8 @@ func Test_Create_MissingID(t *testing.T) {
 		r := require.New(t)
 		client := Client{ClientID: "client-0001"}
 		err := tx.Create(&client)
-		r.ErrorContains(err, "model *pop.Client is missing required field ID")
+		r.Error(err)
+		r.Contains(err.Error(), "model *pop.Client is missing required field ID")
 	})
 }
 
@@ -154,7 +155,7 @@ func Test_All_Eager_Preload_Mode(t *testing.T) {
 			r.NoError(err)
 
 			if name == "Mark" {
-				for _, title := range []string{"Pop Book", "My Pop Book", "Associations Book"} {
+				for _, title := range []string{"Pop Book", "My Pop Book", "Asociations Book"} {
 					book := Book{Title: title, Isbn: "PB1", UserID: nulls.NewInt(user.ID)}
 					err = tx.Create(&book)
 					r.NoError(err)
@@ -167,7 +168,7 @@ func Test_All_Eager_Preload_Mode(t *testing.T) {
 		r.NoError(err)
 		r.Equal(len(u), 3)
 		r.Equal(len(u[0].Books), 3)
-		r.Equal(u[0].Books[0].Title, "Associations Book")
+		r.Equal(u[0].Books[0].Title, "Asociations Book")
 		r.Equal(u[0].Books[1].Title, "My Pop Book")
 		r.Equal(u[0].Books[2].Title, "Pop Book")
 	})
@@ -697,7 +698,8 @@ func Test_All_Eager_Field_Not_Found_Error(t *testing.T) {
 
 		u := Users{}
 		err = tx.Eager("FieldNotFound").Where("name = 'Mark'").All(&u)
-		r.EqualError(err, "could not retrieve associations: field FieldNotFound does not exist in model User")
+		r.Error(err)
+		r.Equal("could not retrieve associations: field FieldNotFound does not exist in model User", err.Error())
 	})
 }
 
@@ -756,11 +758,7 @@ func Test_Count(t *testing.T) {
 		_, err = Q(tx).Select("users_addresses.*").LeftJoin("users", "users.id=users_addresses.user_id").Count(&uAQ)
 		r.NoError(err)
 
-		_, err = Q(
-			tx,
-		).Select("users_addresses.*", "users.name", "users.email").
-			LeftJoin("users", "users.id=users_addresses.user_id").
-			Count(&uAQ)
+		_, err = Q(tx).Select("users_addresses.*", "users.name", "users.email").LeftJoin("users", "users.id=users_addresses.user_id").Count(&uAQ)
 		r.NoError(err)
 	})
 }
@@ -939,10 +937,7 @@ func Test_FindManyToMany(t *testing.T) {
 		student := &Student{}
 		r.NoError(tx.Create(student))
 
-		r.NoError(
-			tx.RawQuery("INSERT INTO parents_students (student_id, parent_id) VALUES(?,?)", student.ID, parent.ID).
-				Exec(),
-		)
+		r.NoError(tx.RawQuery("INSERT INTO parents_students (student_id, parent_id) VALUES(?,?)", student.ID, parent.ID).Exec())
 
 		p := &Parent{}
 		err := tx.Eager("Students").Find(p, parent.ID)

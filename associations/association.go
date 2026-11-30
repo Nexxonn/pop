@@ -1,13 +1,10 @@
-// Package associations provides types and functions for defining and working with model associations in the pop
-// package.
 package associations
 
 import (
 	"reflect"
 
 	"github.com/gobuffalo/nulls"
-
-	"github.com/gobuffalo/pop/v6/columns"
+	"github.com/nexxonn/pop/v6/columns"
 )
 
 // Association represents a definition of a model association
@@ -15,19 +12,19 @@ import (
 // belongs_to or has_one, and other customized types.
 type Association interface {
 	Kind() reflect.Kind
-	Interface() any
-	Constraint() (string, []any)
+	Interface() interface{}
+	Constraint() (string, []interface{})
 	InnerAssociations() InnerAssociations
 	Skipped() bool
 }
 
-// associationSkippable is a helper struct that helps
+// associationSkipable is a helper struct that helps
 // to include skippable behavior in associations.
-type associationSkippable struct {
+type associationSkipable struct {
 	skipped bool
 }
 
-func (a *associationSkippable) Skipped() bool {
+func (a *associationSkipable) Skipped() bool {
 	return a.skipped
 }
 
@@ -61,7 +58,7 @@ type AssociationSortable interface {
 // AssociationBeforeCreatable allows an association to be created before
 // the parent structure.
 type AssociationBeforeCreatable interface {
-	BeforeInterface() any
+	BeforeInterface() interface{}
 	BeforeSetup() error
 	Association
 }
@@ -69,7 +66,7 @@ type AssociationBeforeCreatable interface {
 // AssociationAfterCreatable allows an association to be created after
 // the parent structure.
 type AssociationAfterCreatable interface {
-	AfterInterface() any
+	AfterInterface() interface{}
 	AfterSetup() error
 	AfterProcess() AssociationStatement
 	Association
@@ -86,7 +83,7 @@ type AssociationCreatableStatement interface {
 // executed.
 type AssociationStatement struct {
 	Statement string
-	Args      []any
+	Args      []interface{}
 }
 
 // Empty is true if the containing Statement is empty.
@@ -140,7 +137,7 @@ type associationParams struct {
 	modelType         reflect.Type        // the model type where this field is defined.
 	modelValue        reflect.Value       // the model value where this field is defined.
 	popTags           columns.Tags        // the tags defined in this association field.
-	model             any                 // the model, owner of the association.
+	model             interface{}         // the model, owner of the association.
 	innerAssociations InnerAssociations   // the data for the deep level associations.
 }
 
@@ -155,14 +152,14 @@ func fieldIsNil(f reflect.Value) bool {
 	if n := nulls.New(f.Interface()); n != nil {
 		return n.Interface() == nil
 	}
-	if f.Kind() == reflect.Interface || f.Kind() == reflect.Pointer {
+	if f.Kind() == reflect.Interface || f.Kind() == reflect.Ptr {
 		return f.IsNil()
 	}
 	return f.Interface() == nil
 }
 
 // IsZeroOfUnderlyingType will check if the value of anything is the equal to the Zero value of that type.
-func IsZeroOfUnderlyingType(x any) bool {
+func IsZeroOfUnderlyingType(x interface{}) bool {
 	if x == nil {
 		return true
 	}

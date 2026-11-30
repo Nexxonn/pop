@@ -1,4 +1,3 @@
-// Package ctable provides a generator for creating migration files that define new database tables.
 package ctable
 
 import (
@@ -20,7 +19,7 @@ func New(opts *Options) (*genny.Generator, error) {
 		return g, err
 	}
 
-	t := fizz.NewTable(opts.TableName, map[string]any{
+	t := fizz.NewTable(opts.TableName, map[string]interface{}{
 		"timestamps": opts.ForceDefaultTimestamps,
 	})
 	for _, attr := range opts.Attrs {
@@ -52,19 +51,13 @@ func New(opts *Options) (*genny.Generator, error) {
 		if err != nil {
 			return g, err
 		}
-		f = genny.NewFileS(
-			filepath.Join(opts.Path, fmt.Sprintf("%s.%s.up.sql", opts.Name, translatorNameable.Name())),
-			m,
-		)
+		f = genny.NewFileS(filepath.Join(opts.Path, fmt.Sprintf("%s.%s.up.sql", opts.Name, translatorNameable.Name())), m)
 		g.File(f)
 		m, err = fizz.AString(down, opts.Translator)
 		if err != nil {
 			return g, err
 		}
-		f = genny.NewFileS(
-			filepath.Join(opts.Path, fmt.Sprintf("%s.%s.down.sql", opts.Name, translatorNameable.Name())),
-			m,
-		)
+		f = genny.NewFileS(filepath.Join(opts.Path, fmt.Sprintf("%s.%s.down.sql", opts.Name, translatorNameable.Name())), m)
 		g.File(f)
 		return g, nil
 	}
@@ -99,7 +92,7 @@ func fizzColType(s string) string {
 		return "blob"
 	default:
 		if strings.HasPrefix(s, "nulls.") {
-			return fizzColType(strings.ReplaceAll(s, "nulls.", ""))
+			return fizzColType(strings.Replace(s, "nulls.", "", -1))
 		}
 		return strings.ToLower(s)
 	}

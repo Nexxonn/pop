@@ -3,9 +3,8 @@ package columns_test
 import (
 	"testing"
 
+	"github.com/nexxonn/pop/v6/columns"
 	"github.com/stretchr/testify/require"
-
-	"github.com/gobuffalo/pop/v6/columns"
 )
 
 func Test_Column_UpdateString(t *testing.T) {

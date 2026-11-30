@@ -4,21 +4,25 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"math/rand/v2"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/nexxonn/pop/v6/internal/randx"
 )
 
 // Tx stores a transaction with an ID to keep track.
 type Tx struct {
-	*sqlx.Tx
-
 	ID int
+	*sqlx.Tx
+	db   *sql.DB
+	pool *pgxpool.Pool
 }
 
-func newTX(ctx context.Context, db *dB, opts *sql.TxOptions) (*Tx, error) {
+func newTX(ctx context.Context, db *dB, pool *pgxpool.Pool, opts *sql.TxOptions) (*Tx, error) {
 	t := &Tx{
-		ID: rand.Int(),
+		ID:   randx.NonNegativeInt(),
+		db:   db.SQLDB(),
+		pool: pool,
 	}
 	tx, err := db.BeginTxx(ctx, opts)
 	t.Tx = tx
@@ -28,9 +32,21 @@ func newTX(ctx context.Context, db *dB, opts *sql.TxOptions) (*Tx, error) {
 	return t, nil
 }
 
+func (tx *Tx) SQLDB() *sql.DB {
+	return tx.db
+}
+
+func (tx *Tx) PGXPool() *pgxpool.Pool {
+	return tx.pool
+}
+
+func (tx *Tx) PingContext(ctx context.Context) error {
+	return tx.db.PingContext(ctx)
+}
+
 // TransactionContext simply returns the current transaction,
 // this is defined so it implements the `Store` interface.
-func (tx *Tx) TransactionContext(_ context.Context) (*Tx, error) {
+func (tx *Tx) TransactionContext(ctx context.Context) (*Tx, error) {
 	return tx, nil
 }
 
@@ -51,9 +67,7 @@ func (tx *Tx) Close() error {
 	return nil
 }
 
-// NamedQueryContext binds a named query and then runs Query on the result using the Transaction.
-// It works with both structs and with map[string]any types.
-func (tx *Tx) NamedQueryContext(ctx context.Context, query string, arg any) (*sqlx.Rows, error) {
-	// Workaround for https://github.com/jmoiron/sqlx/issues/447
+// Workaround for https://github.com/jmoiron/sqlx/issues/447
+func (tx *Tx) NamedQueryContext(ctx context.Context, query string, arg interface{}) (*sqlx.Rows, error) {
 	return sqlx.NamedQueryContext(ctx, tx, query, arg)
 }

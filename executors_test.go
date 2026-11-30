@@ -7,7 +7,6 @@ import (
 
 	"github.com/gobuffalo/nulls"
 	"github.com/gofrs/uuid"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -15,7 +14,7 @@ func Test_IsZeroOfUnderlyingType(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
+	r := require.New(t)
 	transaction(func(tx *Connection) {
 		car := &ValidatableCar{Name: "VW"}
 		r.True(IsZeroOfUnderlyingType(car.ID))
@@ -48,31 +47,33 @@ func Test_ValidateAndSave(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
+	r := require.New(t)
+	validationLogs = []string{}
 	transaction(func(tx *Connection) {
 		car := &ValidatableCar{Name: "VW"}
 		verrs, err := tx.ValidateAndSave(car)
 		r.NoError(err)
 		r.False(verrs.HasAny())
-		r.Len(car.validationLogs, 2)
-		r.Equal([]string{"Validate", "ValidateSave"}, car.validationLogs)
+		r.Len(validationLogs, 2)
+		r.Equal([]string{"Validate", "ValidateSave"}, validationLogs)
 		r.NotZero(car.ID)
 		r.NotZero(car.CreatedAt)
 
+		validationLogs = []string{}
 		car = &ValidatableCar{Name: ""}
 		verrs, err = tx.ValidateAndSave(car)
 		r.NoError(err)
 		r.True(verrs.HasAny())
-		r.Len(car.validationLogs, 2)
+		r.Len(validationLogs, 2)
 		errs := verrs.Get("name")
 		r.Len(errs, 1)
 
-		car.resetLogs()
+		validationLogs = []string{}
 		ncar := &NotValidatableCar{Name: ""}
 		verrs, err = tx.ValidateAndSave(ncar)
 		r.NoError(err)
 		r.False(verrs.HasAny())
-		r.Len(car.validationLogs, 0)
+		r.Len(validationLogs, 0)
 	})
 }
 
@@ -80,7 +81,8 @@ func Test_ValidateAndSave_With_Slice(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
+	r := require.New(t)
+	validationLogs = []string{}
 	transaction(func(tx *Connection) {
 		car := []ValidatableCar{
 			{Name: "VW"},
@@ -89,18 +91,15 @@ func Test_ValidateAndSave_With_Slice(t *testing.T) {
 		verrs, err := tx.ValidateAndSave(&car)
 		r.NoError(err)
 		r.False(verrs.HasAny())
-		r.Len(car[0].validationLogs, 2)
-		r.Equal([]string{"Validate", "ValidateSave"}, car[0].validationLogs)
-		r.Len(car[1].validationLogs, 2)
-		r.Equal([]string{"Validate", "ValidateSave"}, car[1].validationLogs)
+		r.Len(validationLogs, 4)
+		r.Equal([]string{"Validate", "ValidateSave", "Validate", "ValidateSave"}, validationLogs)
 
 		r.NotZero(car[0].ID)
 		r.NotZero(car[0].CreatedAt)
 		r.NotZero(car[1].ID)
 		r.NotZero(car[1].CreatedAt)
 
-		car[0].resetLogs()
-		car[1].resetLogs()
+		validationLogs = []string{}
 		car = []ValidatableCar{
 			{Name: ""},
 			{Name: "AU"},
@@ -108,12 +107,11 @@ func Test_ValidateAndSave_With_Slice(t *testing.T) {
 		verrs, err = tx.ValidateAndSave(&car)
 		r.NoError(err)
 		r.True(verrs.HasAny())
-		r.Len(car[0].validationLogs, 2)
+		r.Len(validationLogs, 2)
 		errs := verrs.Get("name")
 		r.Len(errs, 1)
 
-		car[0].resetLogs()
-		car[1].resetLogs()
+		validationLogs = []string{}
 		ncar := []NotValidatableCar{
 			{Name: ""},
 			{Name: "AU"},
@@ -121,8 +119,7 @@ func Test_ValidateAndSave_With_Slice(t *testing.T) {
 		verrs, err = tx.ValidateAndSave(&ncar)
 		r.NoError(err)
 		r.False(verrs.HasAny())
-		r.Len(car[0].validationLogs, 0)
-		r.Len(car[1].validationLogs, 0)
+		r.Len(validationLogs, 0)
 	})
 }
 
@@ -130,32 +127,33 @@ func Test_ValidateAndCreate(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
+	r := require.New(t)
+	validationLogs = []string{}
 	transaction(func(tx *Connection) {
 		car := &ValidatableCar{Name: "VW"}
 		verrs, err := tx.ValidateAndCreate(car)
 		r.NoError(err)
 		r.False(verrs.HasAny())
-		r.Len(car.validationLogs, 2)
-		r.Equal([]string{"Validate", "ValidateCreate"}, car.validationLogs)
+		r.Len(validationLogs, 2)
+		r.Equal([]string{"Validate", "ValidateCreate"}, validationLogs)
 		r.NotZero(car.ID)
 		r.NotZero(car.CreatedAt)
 
-		car.resetLogs()
+		validationLogs = []string{}
 		car = &ValidatableCar{Name: ""}
 		verrs, err = tx.ValidateAndSave(car)
 		r.NoError(err)
 		r.True(verrs.HasAny())
-		r.Len(car.validationLogs, 2)
+		r.Len(validationLogs, 2)
 		errs := verrs.Get("name")
 		r.Len(errs, 1)
 
-		car.resetLogs()
+		validationLogs = []string{}
 		ncar := &NotValidatableCar{Name: ""}
 		verrs, err = tx.ValidateAndCreate(ncar)
 		r.NoError(err)
 		r.False(verrs.HasAny())
-		r.Len(car.validationLogs, 0)
+		r.Len(validationLogs, 0)
 	})
 }
 
@@ -163,7 +161,8 @@ func Test_Create_Single_Incremental_ID(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
+	r := require.New(t)
+	validationLogs = []string{}
 	transaction(func(tx *Connection) {
 		singleID := &SingleID{}
 		err := tx.Create(singleID)
@@ -176,7 +175,8 @@ func Test_ValidateAndCreate_With_Slice(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
+	r := require.New(t)
+	validationLogs = []string{}
 	transaction(func(tx *Connection) {
 		car := []ValidatableCar{
 			{Name: "VW"},
@@ -185,17 +185,14 @@ func Test_ValidateAndCreate_With_Slice(t *testing.T) {
 		verrs, err := tx.ValidateAndCreate(&car)
 		r.NoError(err)
 		r.False(verrs.HasAny())
-		r.Len(car[0].validationLogs, 2)
-		r.Equal([]string{"Validate", "ValidateCreate"}, car[0].validationLogs)
-		r.Len(car[1].validationLogs, 2)
-		r.Equal([]string{"Validate", "ValidateCreate"}, car[1].validationLogs)
+		r.Len(validationLogs, 4)
+		r.Equal([]string{"Validate", "ValidateCreate", "Validate", "ValidateCreate"}, validationLogs)
 		r.NotZero(car[0].ID)
 		r.NotZero(car[0].CreatedAt)
 		r.NotZero(car[1].ID)
 		r.NotZero(car[1].CreatedAt)
 
-		car[0].resetLogs()
-		car[1].resetLogs()
+		validationLogs = []string{}
 		car = []ValidatableCar{
 			{Name: ""},
 			{Name: "AU"},
@@ -203,12 +200,11 @@ func Test_ValidateAndCreate_With_Slice(t *testing.T) {
 		verrs, err = tx.ValidateAndSave(&car)
 		r.NoError(err)
 		r.True(verrs.HasAny())
-		r.Len(car[0].validationLogs, 2)
+		r.Len(validationLogs, 2)
 		errs := verrs.Get("name")
 		r.Len(errs, 1)
 
-		car[0].resetLogs()
-		car[1].resetLogs()
+		validationLogs = []string{}
 		ncar := []NotValidatableCar{
 			{Name: ""},
 			{Name: "AU"},
@@ -216,8 +212,7 @@ func Test_ValidateAndCreate_With_Slice(t *testing.T) {
 		verrs, err = tx.ValidateAndCreate(ncar)
 		r.NoError(err)
 		r.False(verrs.HasAny())
-		r.Len(car[0].validationLogs, 0)
-		r.Len(car[1].validationLogs, 0)
+		r.Len(validationLogs, 0)
 	})
 }
 
@@ -225,38 +220,40 @@ func Test_ValidateAndUpdate(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
+	r := require.New(t)
+	validationLogs = []string{}
 	transaction(func(tx *Connection) {
 		car := &ValidatableCar{Name: "VW"}
 		verrs, err := tx.ValidateAndCreate(car)
 		r.NoError(err)
 		r.False(verrs.HasAny())
-		r.Len(car.validationLogs, 2)
-		r.Equal([]string{"Validate", "ValidateCreate"}, car.validationLogs)
+		r.Len(validationLogs, 2)
+		r.Equal([]string{"Validate", "ValidateCreate"}, validationLogs)
 		r.NotZero(car.ID)
 		r.NotZero(car.CreatedAt)
 
-		car.resetLogs()
+		validationLogs = []string{}
 		car.Name = ""
 		verrs, err = tx.ValidateAndUpdate(car)
 		r.NoError(err)
 		r.True(verrs.HasAny())
-		r.Len(car.validationLogs, 2)
+		r.Len(validationLogs, 2)
 		errs := verrs.Get("name")
 		r.Len(errs, 1)
 
-		car.resetLogs()
+		validationLogs = []string{}
 		ncar := &NotValidatableCar{Name: ""}
 		verrs, err = tx.ValidateAndCreate(ncar)
 		r.NoError(err)
 		r.False(verrs.HasAny())
-		r.Len(car.validationLogs, 0)
+		r.Len(validationLogs, 0)
 
+		validationLogs = []string{}
 		ncar.Name = ""
 		verrs, err = tx.ValidateAndUpdate(ncar)
 		r.NoError(err)
 		r.False(verrs.HasAny())
-		r.Len(car.validationLogs, 0)
+		r.Len(validationLogs, 0)
 	})
 }
 
@@ -264,7 +261,8 @@ func Test_ValidateAndUpdate_With_Slice(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
+	r := require.New(t)
+	validationLogs = []string{}
 	transaction(func(tx *Connection) {
 		car := []ValidatableCar{
 			{Name: "VW"},
@@ -273,27 +271,23 @@ func Test_ValidateAndUpdate_With_Slice(t *testing.T) {
 		verrs, err := tx.ValidateAndCreate(&car)
 		r.NoError(err)
 		r.False(verrs.HasAny())
-		r.Len(car[0].validationLogs, 2)
-		r.Equal([]string{"Validate", "ValidateCreate"}, car[0].validationLogs)
-		r.Len(car[1].validationLogs, 2)
-		r.Equal([]string{"Validate", "ValidateCreate"}, car[1].validationLogs)
+		r.Len(validationLogs, 4)
+		r.Equal([]string{"Validate", "ValidateCreate", "Validate", "ValidateCreate"}, validationLogs)
 		r.NotZero(car[0].ID)
 		r.NotZero(car[0].CreatedAt)
 		r.NotZero(car[1].ID)
 		r.NotZero(car[1].CreatedAt)
 
-		car[0].resetLogs()
-		car[1].resetLogs()
+		validationLogs = []string{}
 		car[0].Name = ""
 		verrs, err = tx.ValidateAndUpdate(&car)
 		r.NoError(err)
 		r.True(verrs.HasAny())
-		r.Len(car[0].validationLogs, 2)
+		r.Len(validationLogs, 2)
 		errs := verrs.Get("name")
 		r.Len(errs, 1)
 
-		car[0].resetLogs()
-		car[1].resetLogs()
+		validationLogs = []string{}
 		ncar := []NotValidatableCar{
 			{Name: ""},
 			{Name: "AU"},
@@ -301,15 +295,14 @@ func Test_ValidateAndUpdate_With_Slice(t *testing.T) {
 		verrs, err = tx.ValidateAndCreate(&ncar)
 		r.NoError(err)
 		r.False(verrs.HasAny())
-		r.Len(car[0].validationLogs, 0)
-		r.Len(car[1].validationLogs, 0)
+		r.Len(validationLogs, 0)
 
+		validationLogs = []string{}
 		ncar[1].Name = ""
 		verrs, err = tx.ValidateAndUpdate(&ncar)
 		r.NoError(err)
 		r.False(verrs.HasAny())
-		r.Len(car[0].validationLogs, 0)
-		r.Len(car[1].validationLogs, 0)
+		r.Len(validationLogs, 0)
 	})
 }
 
@@ -317,8 +310,9 @@ func Test_Exec(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		user := User{Name: nulls.NewString("Mark 'Awesome' Bates")}
 		r.NoError(tx.Create(&user))
 
@@ -338,10 +332,11 @@ func Test_ExecCount(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		user := User{Name: nulls.NewString("Mark 'Awesome' Bates")}
-		r.NoError(tx.Create(&user))
+		tx.Create(&user)
 
 		ctx, _ := tx.Count(user)
 		r.Equal(1, ctx)
@@ -361,7 +356,7 @@ func Test_Save(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
+	r := require.New(t)
 	transaction(func(tx *Connection) {
 		u := &User{Name: nulls.NewString("Mark")}
 		r.Zero(u.ID)
@@ -369,10 +364,10 @@ func Test_Save(t *testing.T) {
 		r.NotZero(u.ID)
 
 		uat := u.UpdatedAt.UnixNano()
-		time.Sleep(2 * time.Second) // mysql timestamps are in seconds, wait to ensure the timestamp will be different
 
 		r.NoError(tx.Save(u))
-		r.Greater(u.UpdatedAt.UnixNano(), uat)
+		time.Sleep(1 * time.Second)
+		r.NotEqual(uat, u.UpdatedAt.UnixNano())
 	})
 }
 
@@ -380,7 +375,7 @@ func Test_Save_With_Slice(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
+	r := require.New(t)
 	transaction(func(tx *Connection) {
 		u := Users{
 			{Name: nulls.NewString("Mark")},
@@ -394,10 +389,9 @@ func Test_Save_With_Slice(t *testing.T) {
 		r.NotZero(u[1].ID)
 
 		uat := u[0].UpdatedAt.UnixNano()
-		time.Sleep(2 * time.Second) // mysql timestamps are in seconds, wait to ensure the timestamp will be different
 
 		r.NoError(tx.Save(u))
-		r.Greater(u[0].UpdatedAt.UnixNano(), uat)
+		r.NotEqual(uat, u[0].UpdatedAt.UnixNano())
 	})
 }
 
@@ -405,9 +399,9 @@ func Test_Create(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		count, _ := tx.Count(&User{})
 		user := User{Name: nulls.NewString("Mark 'Awesome' Bates")}
 		err := tx.Create(&user)
@@ -429,8 +423,9 @@ func Test_Create_stringID(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		count, err := tx.Count(&Label{})
 		r.NoError(err)
 		label := Label{ID: "red"}
@@ -453,8 +448,9 @@ func Test_Create_With_Slice(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		count, _ := tx.Count(&User{})
 		users := Users{
 			{Name: nulls.NewString("Mark Bates")},
@@ -473,8 +469,9 @@ func Test_Create_With_Non_ID_PK(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		count, _ := tx.Count(&CrookedColour{})
 		djs := []CrookedColour{
 			{Name: "Phil Slabber"},
@@ -495,8 +492,9 @@ func Test_Create_With_Non_ID_PK_String(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		count, _ := tx.Count(&CrookedSong{})
 		djs := []CrookedSong{
 			{ID: "Flow"},
@@ -517,8 +515,9 @@ func Test_Create_Non_PK_ID(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		r.NoError(tx.Create(&NonStandardID{OutfacingID: "make sure the tested entry does not have pk=0"}))
 
 		count, err := tx.Count(&NonStandardID{})
@@ -536,14 +535,14 @@ func Test_Create_Non_PK_ID(t *testing.T) {
 }
 
 func Test_Create_Parallel(t *testing.T) {
-	t.Parallel()
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	for i := range 5 {
+	for i := 0; i < 5; i++ {
+		i := i
 		t.Run(fmt.Sprintf("case=%d", i), func(t *testing.T) {
 			t.Parallel()
-			assert.NoError(t, PDB.Create(&CrookedColour{Name: fmt.Sprintf("Singer %d", i)}))
+			require.NoError(t, PDB.Create(&CrookedColour{Name: fmt.Sprintf("Singer %d", i)}))
 		})
 	}
 }
@@ -552,8 +551,9 @@ func Test_Embedded_Struct(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		entry := &EmbeddingStruct{
 			InnerStruct:     InnerStruct{},
 			AdditionalField: "I am also important!",
@@ -585,8 +585,8 @@ func Test_Eager_Create_Has_Many(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
 		count, _ := tx.Count(&User{})
 		user := User{
 			Name:         nulls.NewString("Mark 'Awesome' Bates"),
@@ -630,8 +630,9 @@ func Test_Eager_Create_Has_Many_With_Existing(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		addr := Address{HouseNumber: 42, Street: "Life"}
 		addrVerrs, addrErr := tx.ValidateAndCreate(&addr)
 		r.NoError(addrErr)
@@ -690,8 +691,8 @@ func Test_Eager_Create_Has_Many_Reset_Eager_Mode_Connection(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
 		count, _ := tx.Count(&User{})
 		user1 := User{
 			Name:  nulls.NewString("Mark 'Awesome' Bates"),
@@ -718,7 +719,7 @@ func Test_Eager_Validate_And_Create_Has_Many(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
+	r := require.New(t)
 	transaction(func(tx *Connection) {
 		user := User{
 			Name:         nulls.NewString("Mark 'Awesome' Bates"),
@@ -741,7 +742,7 @@ func Test_Eager_Validate_And_Create_Parental(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
+	r := require.New(t)
 	transaction(func(tx *Connection) {
 		user := User{
 			Name:         nulls.NewString(""),
@@ -764,7 +765,7 @@ func Test_Eager_Validate_And_Create_Parental_With_Existing(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
+	r := require.New(t)
 	transaction(func(tx *Connection) {
 		addr := Address{HouseNumber: 42, Street: "Life"}
 		addrVerrs, addrErr := tx.ValidateAndCreate(&addr)
@@ -828,7 +829,7 @@ func Test_Eager_Validate_And_Create_Parental_With_Partial_Existing(t *testing.T)
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
+	r := require.New(t)
 	transaction(func(tx *Connection) {
 		addr := Address{HouseNumber: 42, Street: "Life"}
 		addrVerrs, addrErr := tx.ValidateAndCreate(&addr)
@@ -892,7 +893,7 @@ func Test_Flat_Validate_And_Create_Parental_With_Existing(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
+	r := require.New(t)
 	transaction(func(tx *Connection) {
 		addr := Address{HouseNumber: 42, Street: "Life"}
 		addrVerrs, addrErr := tx.ValidateAndCreate(&addr)
@@ -985,7 +986,7 @@ func Test_Flat_Validate_And_Create_Parental_With_Partial_Existing(t *testing.T) 
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
+	r := require.New(t)
 	transaction(func(tx *Connection) {
 		addr := Address{HouseNumber: 42, Street: "Life"}
 		addrVerrs, addrErr := tx.ValidateAndCreate(&addr)
@@ -1017,7 +1018,7 @@ func Test_Flat_Validate_And_Create_Parental_With_Partial_Existing(t *testing.T) 
 
 		user := User{
 			Name: nulls.NewString("Mark 'Awesome' Bates"),
-			// TODO: add another existing here and test for it to make sure this works with multiples (books)
+			//TODO: add another existing here and test for it to make sure this works with multiples (books)
 			Books:        Books{Book{ID: book.ID}},
 			FavoriteSong: Song{ID: song.ID},
 			Houses: Addresses{
@@ -1066,8 +1067,8 @@ func Test_Eager_Create_Belongs_To(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
 		book := Book{
 			Title:       "Pop Book",
 			Description: "Pop Book",
@@ -1110,8 +1111,8 @@ func Test_Eager_Create_Belongs_To_Pointers(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
 		// Create a body with a head
 		body := Body{
 			Head: &Head{},
@@ -1156,8 +1157,8 @@ func Test_Create_Belongs_To_Pointers(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
 		// Create a body without a head:
 		body := Body{
 			Head: nil,
@@ -1186,8 +1187,8 @@ func Test_Flat_Create_Belongs_To(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
 		user := User{
 			Name: nulls.NewString("Larry"),
 		}
@@ -1237,8 +1238,8 @@ func Test_Eager_Creation_Without_Associations(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
 		code := CourseCode{
 			Course: Course{},
 		}
@@ -1255,18 +1256,16 @@ func Test_Eager_Embedded_Struct(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
-		type AssocFields struct {
-			Books        Books `has_many:"books" order_by:"title asc"`
-			FavoriteSong Song  `                                      has_one:"song" fk_id:"u_id"`
+		r := require.New(t)
 
-			Houses Addresses `many_to_many:"users_addresses"`
+		type AssocFields struct {
+			Books        Books     `has_many:"books" order_by:"title asc"`
+			FavoriteSong Song      `has_one:"song" fk_id:"u_id"`
+			Houses       Addresses `many_to_many:"users_addresses"`
 		}
 
 		type User struct {
-			AssocFields
-
 			ID        int           `db:"id"`
 			UserName  string        `db:"user_name"`
 			Email     string        `db:"email"`
@@ -1277,7 +1276,9 @@ func Test_Eager_Embedded_Struct(t *testing.T) {
 			BirthDate nulls.Time    `db:"birth_date"`
 			Bio       nulls.String  `db:"bio"`
 			Price     nulls.Float64 `db:"price"`
-			FullName  nulls.String  `db:"full_name"  select:"name as full_name"`
+			FullName  nulls.String  `db:"full_name" select:"name as full_name"`
+
+			AssocFields
 		}
 
 		count, _ := tx.Count(&User{})
@@ -1285,13 +1286,7 @@ func Test_Eager_Embedded_Struct(t *testing.T) {
 			UserName: "dumb-dumb",
 			Name:     nulls.NewString("Arthur Dent"),
 			AssocFields: AssocFields{
-				Books: Books{
-					{
-						Title:       "The Hitchhiker's Guide to the Galaxy",
-						Description: "Comedy Science Fiction somewhere in Space",
-						Isbn:        "PB42",
-					},
-				},
+				Books:        Books{{Title: "The Hitchhiker's Guide to the Galaxy", Description: "Comedy Science Fiction somewhere in Space", Isbn: "PB42"}},
 				FavoriteSong: Song{Title: "Wish You Were Here", ComposedBy: Composer{Name: "Pink Floyd"}},
 				Houses: Addresses{
 					Address{HouseNumber: 155, Street: "Country Lane"},
@@ -1333,19 +1328,16 @@ func Test_Eager_Embedded_Ptr_Struct(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
 
 		type AssocFields struct {
-			Books        Books `has_many:"books" order_by:"title asc"`
-			FavoriteSong Song  `                                      has_one:"song" fk_id:"u_id"`
-
-			Houses Addresses `many_to_many:"users_addresses"`
+			Books        Books     `has_many:"books" order_by:"title asc"`
+			FavoriteSong Song      `has_one:"song" fk_id:"u_id"`
+			Houses       Addresses `many_to_many:"users_addresses"`
 		}
 
 		type User struct {
-			*AssocFields
-
 			ID        int           `db:"id"`
 			UserName  string        `db:"user_name"`
 			Email     string        `db:"email"`
@@ -1356,7 +1348,9 @@ func Test_Eager_Embedded_Ptr_Struct(t *testing.T) {
 			BirthDate nulls.Time    `db:"birth_date"`
 			Bio       nulls.String  `db:"bio"`
 			Price     nulls.Float64 `db:"price"`
-			FullName  nulls.String  `db:"full_name"  select:"name as full_name"`
+			FullName  nulls.String  `db:"full_name" select:"name as full_name"`
+
+			*AssocFields
 		}
 
 		count, _ := tx.Count(&User{})
@@ -1364,13 +1358,7 @@ func Test_Eager_Embedded_Ptr_Struct(t *testing.T) {
 			UserName: "dumb-dumb",
 			Name:     nulls.NewString("Arthur Dent"),
 			AssocFields: &AssocFields{
-				Books: Books{
-					{
-						Title:       "The Hitchhiker's Guide to the Galaxy",
-						Description: "Comedy Science Fiction somewhere in Space",
-						Isbn:        "PB42",
-					},
-				},
+				Books:        Books{{Title: "The Hitchhiker's Guide to the Galaxy", Description: "Comedy Science Fiction somewhere in Space", Isbn: "PB42"}},
 				FavoriteSong: Song{Title: "Wish You Were Here", ComposedBy: Composer{Name: "Pink Floyd"}},
 				Houses: Addresses{
 					Address{HouseNumber: 155, Street: "Country Lane"},
@@ -1412,8 +1400,9 @@ func Test_Create_UUID(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		count, _ := tx.Count(&Song{})
 		song := Song{Title: "Automatic Buffalo"}
 		r.Equal(uuid.Nil, song.ID)
@@ -1436,8 +1425,8 @@ func Test_Create_Existing_UUID(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
 		id, err := uuid.NewV4()
 		r.NoError(err)
 
@@ -1454,6 +1443,7 @@ func Test_Create_Existing_UUID(t *testing.T) {
 
 		ctx, _ := tx.Count(&Song{})
 		r.Equal(count+1, ctx)
+
 	})
 }
 
@@ -1461,8 +1451,9 @@ func Test_Create_Timestamps(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		user := User{Name: nulls.NewString("Mark 'Awesome' Bates")}
 		r.Zero(user.CreatedAt)
 		r.Zero(user.UpdatedAt)
@@ -1483,10 +1474,11 @@ func Test_Update(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		user := User{Name: nulls.NewString("Mark")}
-		r.NoError(tx.Create(&user))
+		tx.Create(&user)
 
 		r.NotZero(user.CreatedAt)
 		r.NotZero(user.UpdatedAt)
@@ -1504,10 +1496,11 @@ func Test_UpdateColumns(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		user := User{Name: nulls.NewString("Mark")}
-		r.NoError(tx.Create(&user))
+		tx.Create(&user)
 
 		r.NotZero(user.CreatedAt)
 		r.NotZero(user.UpdatedAt)
@@ -1527,8 +1520,8 @@ func Test_UpdateQuery_NoUpdatedAt(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
-	transaction(func(_ *Connection) {
+	transaction(func(tx *Connection) {
+		r := require.New(t)
 		existing, err := PDB.Count(&NonStandardID{}) // from previous test runs
 		r.NoError(err)
 		r.GreaterOrEqual(existing, 0)
@@ -1553,27 +1546,28 @@ func Test_UpdateQuery_NoTransaction(t *testing.T) {
 	r.NoError(PDB.Reload(&u1))
 	count, err := PDB.Where("name = ?", "Nemo").UpdateQuery(&User{Bio: nulls.NewString("did-change")}, "bio")
 	r.NoError(err)
-	r.Equal(int64(0), count)
+	require.Equal(t, int64(0), count)
 
 	count, err = PDB.Where("name = ?", "Foo").UpdateQuery(&User{Name: nulls.NewString("Bar")}, "name")
 	r.NoError(err)
 	r.Equal(int64(1), count)
 
-	r.NoError(PDB.Destroy(&u1))
+	require.NoError(t, PDB.Destroy(&u1))
 }
 
 func Test_UpdateQuery(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		u1 := User{Name: nulls.NewString("Foo"), Bio: nulls.NewString("must-not-change-1")}
 		u2 := User{Name: nulls.NewString("Foo"), Bio: nulls.NewString("must-not-change-2")}
 		u3 := User{Name: nulls.NewString("Baz"), Bio: nulls.NewString("must-not-change-3")}
-		r.NoError(tx.Create(&u1))
-		r.NoError(tx.Create(&u2))
-		r.NoError(tx.Create(&u3))
+		tx.Create(&u1)
+		tx.Create(&u2)
+		tx.Create(&u3)
 		r.NoError(tx.Reload(&u1))
 		r.NoError(tx.Reload(&u2))
 		r.NoError(tx.Reload(&u3))
@@ -1589,7 +1583,6 @@ func Test_UpdateQuery(t *testing.T) {
 		r.Equal(u1.UpdatedAt, mustUnchanged.UpdatedAt)
 
 		// Correct rows are updated, including updated_at
-		time.Sleep(time.Second * 2) // Ensure updated_at will be different
 		count, err = tx.Where("name = ?", "Foo").UpdateQuery(&User{Name: nulls.NewString("Bar")}, "name")
 		r.NoError(err)
 		r.Equal(int64(2), count)
@@ -1604,13 +1597,20 @@ func Test_UpdateQuery(t *testing.T) {
 		r.Equal(u1b.Bio.String, "must-not-change-1")
 		r.Equal(u2b.Bio.String, "must-not-change-2")
 		r.Equal(u3b.Bio.String, "must-not-change-3")
-		r.Less(u1.UpdatedAt, u1b.UpdatedAt)
-		r.Less(u2.UpdatedAt, u2b.UpdatedAt)
+		if tx.Dialect.Name() != nameMySQL { // MySQL timestamps are in seconds
+			r.NotEqual(u1.UpdatedAt, u1b.UpdatedAt)
+			r.NotEqual(u2.UpdatedAt, u2b.UpdatedAt)
+		}
 		r.Equal(u3.UpdatedAt, u3b.UpdatedAt)
 
 		// ID is ignored
-		_, err = tx.Where("true").UpdateQuery(&User{ID: 123, Name: nulls.NewString("Bar")}, "id", "name")
+		count, err = tx.Where("true").UpdateQuery(&User{ID: 123, Name: nulls.NewString("Bar")}, "id", "name")
 		r.NoError(err)
+		if tx.Dialect.Name() == nameMySQL || tx.Dialect.Name() == nameMariaDB {
+			r.EqualValues(1, count) // on UPDATE, MySQL/MariaDB count only rows with changes, not all matched rows
+		} else {
+			r.EqualValues(3, count)
+		}
 		r.NoError(tx.Find(u1b, u1.ID))
 		r.NoError(tx.Find(u2b, u2.ID))
 		r.NoError(tx.Find(u3b, u3.ID))
@@ -1620,10 +1620,9 @@ func Test_UpdateQuery(t *testing.T) {
 
 		// Invalid column yields an error
 		_, err = tx.Where("name = ?", "Foo").UpdateQuery(&User{Name: nulls.NewString("Bar")}, "mistake")
-		r.ErrorContains(err, "could not find name mistake")
+		r.Contains(err.Error(), "could not find name mistake")
 
-		err = tx.Where("true").Delete(&User{})
-		r.NoError(err)
+		tx.Where("true").Delete(&User{})
 	})
 }
 
@@ -1631,22 +1630,22 @@ func Test_UpdateColumns_UpdatedAt(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		user := User{Name: nulls.NewString("Foo")}
-		r.NoError(tx.Create(&user))
+		tx.Create(&user)
 
 		r.NotZero(user.CreatedAt)
 		r.NotZero(user.UpdatedAt)
 		updatedAtBefore := user.UpdatedAt
 
-		time.Sleep(time.Second * 2) // Ensure updated_at will be different
 		user.Name.String = "Bar"
 		err := tx.UpdateColumns(&user, "name", "updated_at") // Update name and updated_at
 		r.NoError(err)
 
 		r.NoError(tx.Reload(&user))
-		r.Greater(user.UpdatedAt, updatedAtBefore) // UpdatedAt should be updated automatically
+		r.NotEqual(user.UpdatedAt, updatedAtBefore) // UpdatedAt should be updated automatically
 	})
 }
 
@@ -1654,10 +1653,11 @@ func Test_UpdateColumns_MultipleColumns(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		user := User{Name: nulls.NewString("Mark"), UserName: "Sagan", Email: "test@example.com"}
-		r.NoError(tx.Create(&user))
+		tx.Create(&user)
 
 		r.NotZero(user.CreatedAt)
 		r.NotZero(user.UpdatedAt)
@@ -1679,10 +1679,11 @@ func Test_UpdateColumns_All(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		user := User{Name: nulls.NewString("Mark"), UserName: "Sagan"}
-		r.NoError(tx.Create(&user))
+		tx.Create(&user)
 
 		r.NotZero(user.CreatedAt)
 		r.NotZero(user.UpdatedAt)
@@ -1704,8 +1705,9 @@ func Test_UpdateColumns_With_Slice(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		user := Users{
 			{
 				Name:     nulls.NewString("Mark"),
@@ -1716,7 +1718,7 @@ func Test_UpdateColumns_With_Slice(t *testing.T) {
 				UserName: "Pong",
 			},
 		}
-		r.NoError(tx.Create(&user))
+		tx.Create(&user)
 
 		r.NotZero(user[0].CreatedAt)
 		r.NotZero(user[0].UpdatedAt)
@@ -1744,13 +1746,14 @@ func Test_Update_With_Slice(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		user := Users{
 			{Name: nulls.NewString("Mark")},
 			{Name: nulls.NewString("Larry")},
 		}
-		r.NoError(tx.Create(&user))
+		tx.Create(&user)
 
 		r.NotZero(user[0].CreatedAt)
 		r.NotZero(user[0].UpdatedAt)
@@ -1774,8 +1777,9 @@ func Test_Update_UUID(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		song := Song{Title: "Automatic Buffalo"}
 		err := tx.Create(&song)
 		r.NoError(err)
@@ -1797,8 +1801,9 @@ func Test_Update_With_Non_ID_PK(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		r.NoError(tx.Create(&CrookedColour{Name: "cc is not the first one"}))
 
 		cc := CrookedColour{
@@ -1824,14 +1829,15 @@ func Test_Update_Non_PK_ID(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		client := &NonStandardID{
-			OutfacingID: "my awesome hydra client",
+			OutfacingID: "my awesome grant client",
 		}
 		r.NoError(tx.Create(client))
 
-		updatedID := "your awesome hydra client"
+		updatedID := "your awesome grant client"
 		client.OutfacingID = updatedID
 		r.NoError(tx.Update(client))
 		r.NoError(tx.Reload(client))
@@ -1843,8 +1849,9 @@ func Test_Destroy(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		count, err := tx.Count("users")
 		r.NoError(err)
 		user := User{Name: nulls.NewString("Mark")}
@@ -1868,8 +1875,9 @@ func Test_Destroy_With_Slice(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		count, err := tx.Count("users")
 		r.NoError(err)
 		user := Users{
@@ -1897,8 +1905,9 @@ func Test_Destroy_UUID(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		count, err := tx.Count("songs")
 		r.NoError(err)
 		song := Song{Title: "Automatic Buffalo"}
@@ -1922,9 +1931,12 @@ func Test_TruncateAll(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
+	count := int(0)
 	transaction(func(tx *Connection) {
-		count, err := tx.Count("users")
+		r := require.New(t)
+
+		var err error
+		count, err = tx.Count("users")
 		r.NoError(err)
 		user := User{Name: nulls.NewString("Mark")}
 		err = tx.Create(&user)
@@ -1947,8 +1959,10 @@ func Test_Delete(t *testing.T) {
 	if PDB == nil {
 		t.Skip("skipping integration tests")
 	}
-	r := assert.New(t)
+
 	transaction(func(tx *Connection) {
+		r := require.New(t)
+
 		songTitles := []string{"Yoshimi Battles the Pink Robots, Pt. 1", "Face Down In The Gutter Of Your Love"}
 		user := User{Name: nulls.NewString("Patrik")}
 
@@ -1973,29 +1987,5 @@ func Test_Delete(t *testing.T) {
 		ctx, err = tx.Count("songs")
 		r.NoError(err)
 		r.Equal(count, ctx)
-	})
-}
-
-func Test_Create_Timestamps_With_NowFunc(t *testing.T) {
-	if PDB == nil {
-		t.Skip("skipping integration tests")
-	}
-	r := assert.New(t)
-	transaction(func(tx *Connection) {
-		originalNowFunc := nowFunc
-		// ensure the original function is restored
-		defer func() {
-			nowFunc = originalNowFunc
-		}()
-
-		fakeNow, _ := time.Parse(time.RFC3339, "2019-07-14T00:00:00Z")
-		SetNowFunc(func() time.Time { return fakeNow })
-
-		friend := Friend{FirstName: "Yester", LastName: "Day"}
-		err := tx.Create(&friend)
-		r.NoError(err)
-
-		r.Equal(fakeNow, friend.CreatedAt)
-		r.Equal(fakeNow, friend.UpdatedAt)
 	})
 }

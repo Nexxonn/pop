@@ -10,27 +10,24 @@ import (
 	"strings"
 
 	"github.com/gofrs/uuid"
-
-	"github.com/gobuffalo/pop/v6/associations"
-	"github.com/gobuffalo/pop/v6/logging"
+	"github.com/nexxonn/pop/v6/associations"
+	"github.com/nexxonn/pop/v6/logging"
 )
 
-var (
-	rLimitOffset = regexp.MustCompile("(?i)(limit [0-9]+ offset [0-9]+)$")
-	rLimit       = regexp.MustCompile("(?i)(limit [0-9]+)$")
-)
+var rLimitOffset = regexp.MustCompile("(?i)(limit [0-9]+ offset [0-9]+)$")
+var rLimit = regexp.MustCompile("(?i)(limit [0-9]+)$")
 
 // Find the first record of the model in the database with a particular id.
 //
 //	c.Find(&User{}, 1)
-func (c *Connection) Find(model, id any) error {
+func (c *Connection) Find(model interface{}, id interface{}) error {
 	return Q(c).Find(model, id)
 }
 
 // Find the first record of the model in the database with a particular id.
 //
 //	q.Find(&User{}, 1)
-func (q *Query) Find(model, id any) error {
+func (q *Query) Find(model interface{}, id interface{}) error {
 	m := NewModel(model, q.Connection.Context())
 	idq := m.WhereID()
 	switch t := id.(type) {
@@ -61,14 +58,14 @@ func (q *Query) Find(model, id any) error {
 // First record of the model in the database that matches the query.
 //
 //	c.First(&User{})
-func (c *Connection) First(model any) error {
+func (c *Connection) First(model interface{}) error {
 	return Q(c).First(model)
 }
 
 // First record of the model in the database that matches the query.
 //
 //	q.Where("name = ?", "mark").First(&User{})
-func (q *Query) First(model any) error {
+func (q *Query) First(model interface{}) error {
 	var m *Model
 	err := q.Connection.timeFunc("First", func() error {
 		q.Limit(1)
@@ -78,6 +75,7 @@ func (q *Query) First(model any) error {
 		}
 		return m.afterFind(q.Connection, false)
 	})
+
 	if err != nil {
 		return err
 	}
@@ -97,14 +95,14 @@ func (q *Query) First(model any) error {
 // Last record of the model in the database that matches the query.
 //
 //	c.Last(&User{})
-func (c *Connection) Last(model any) error {
+func (c *Connection) Last(model interface{}) error {
 	return Q(c).Last(model)
 }
 
 // Last record of the model in the database that matches the query.
 //
 //	q.Where("name = ?", "mark").Last(&User{})
-func (q *Query) Last(model any) error {
+func (q *Query) Last(model interface{}) error {
 	var m *Model
 	err := q.Connection.timeFunc("Last", func() error {
 		q.Limit(1)
@@ -115,6 +113,7 @@ func (q *Query) Last(model any) error {
 		}
 		return m.afterFind(q.Connection, false)
 	})
+
 	if err != nil {
 		return err
 	}
@@ -134,14 +133,14 @@ func (q *Query) Last(model any) error {
 // All retrieves all of the records in the database that match the query.
 //
 //	c.All(&[]User{})
-func (c *Connection) All(models any) error {
+func (c *Connection) All(models interface{}) error {
 	return Q(c).All(models)
 }
 
 // All retrieves all of the records in the database that match the query.
 //
 //	q.Where("name = ?", "mark").All(&[]User{})
-func (q *Query) All(models any) error {
+func (q *Query) All(models interface{}) error {
 	var m *Model
 	err := q.Connection.timeFunc("All", func() error {
 		m = NewModel(models, q.Connection.Context())
@@ -157,6 +156,7 @@ func (q *Query) All(models any) error {
 
 		return m.afterFind(q.Connection, false)
 	})
+
 	if err != nil {
 		return fmt.Errorf("unable to fetch records: %w", err)
 	}
@@ -173,7 +173,7 @@ func (q *Query) All(models any) error {
 	return nil
 }
 
-func (q *Query) paginateModel(models any) error {
+func (q *Query) paginateModel(models interface{}) error {
 	if q.Paginator == nil {
 		return nil
 	}
@@ -198,7 +198,7 @@ func (q *Query) paginateModel(models any) error {
 //
 // tx.First(&u)
 // tx.Load(&u)
-func (c *Connection) Load(model any, fields ...string) error {
+func (c *Connection) Load(model interface{}, fields ...string) error {
 	q := Q(c)
 	q.eagerFields = fields
 	err := q.eagerAssociations(model)
@@ -206,7 +206,7 @@ func (c *Connection) Load(model any, fields ...string) error {
 	return err
 }
 
-func (q *Query) eagerAssociations(model any) error {
+func (q *Query) eagerAssociations(model interface{}) error {
 	if q.eagerMode == eagerModeNil {
 		q.eagerMode = loadingAssociationsStrategy
 	}
@@ -217,7 +217,7 @@ func (q *Query) eagerAssociations(model any) error {
 	return q.eagerDefaultAssociations(model)
 }
 
-func (q *Query) eagerDefaultAssociations(model any) error {
+func (q *Query) eagerDefaultAssociations(model interface{}) error {
 	var err error
 
 	// eagerAssociations for a slice or array model passed as a param.
@@ -225,9 +225,9 @@ func (q *Query) eagerDefaultAssociations(model any) error {
 	kind := reflect.Indirect(v).Kind()
 	if kind == reflect.Slice || kind == reflect.Array {
 		v = v.Elem()
-		for i := range v.Len() {
+		for i := 0; i < v.Len(); i++ {
 			e := v.Index(i)
-			if e.Type().Kind() == reflect.Pointer {
+			if e.Type().Kind() == reflect.Ptr {
 				// Already a pointer
 				err = q.eagerAssociations(e.Interface())
 			} else {
@@ -261,8 +261,9 @@ func (q *Query) eagerDefaultAssociations(model any) error {
 		query = query.Where(whereCondition, args...)
 
 		// validates if association is Sortable
+		sortable := (*associations.AssociationSortable)(nil)
 		t := reflect.TypeOf(association)
-		if t.Implements(reflect.TypeFor[associations.AssociationSortable]()) {
+		if t.Implements(reflect.TypeOf(sortable).Elem()) {
 			m := reflect.ValueOf(association).MethodByName("OrderBy")
 			out := m.Call([]reflect.Value{})
 			orderClause := out[0].String()
@@ -286,7 +287,7 @@ func (q *Query) eagerDefaultAssociations(model any) error {
 			return err
 		}
 
-		if errors.Is(err, sql.ErrNoRows) {
+		if err == sql.ErrNoRows {
 			continue
 		}
 
@@ -298,7 +299,7 @@ func (q *Query) eagerDefaultAssociations(model any) error {
 			innerQuery.eagerFields = inner.Fields
 
 			switch v.Kind() {
-			case reflect.Pointer:
+			case reflect.Ptr:
 				err = innerQuery.eagerAssociations(v.Interface())
 			default:
 				err = innerQuery.eagerAssociations(v.Addr().Interface())
@@ -316,7 +317,7 @@ func (q *Query) eagerDefaultAssociations(model any) error {
 // the query.
 //
 //	q.Where("name = ?", "mark").Exists(&User{})
-func (q *Query) Exists(model any) (bool, error) {
+func (q *Query) Exists(model interface{}) (bool, error) {
 	tmpQuery := Q(q.Connection)
 	q.Clone(tmpQuery) // avoid meddling with original query
 
@@ -348,21 +349,21 @@ func (q *Query) Exists(model any) (bool, error) {
 // Count the number of records in the database.
 //
 //	c.Count(&User{})
-func (c *Connection) Count(model any) (int, error) {
+func (c *Connection) Count(model interface{}) (int, error) {
 	return Q(c).Count(model)
 }
 
 // Count the number of records in the database.
 //
 //	q.Where("name = ?", "mark").Count(&User{})
-func (q Query) Count(model any) (int, error) {
+func (q Query) Count(model interface{}) (int, error) {
 	return q.CountByField(model, "*")
 }
 
 // CountByField counts the number of records in the database, for a given field.
 //
 //	q.Where("sex = ?", "f").Count(&User{}, "name")
-func (q Query) CountByField(model any, field string) (int, error) {
+func (q Query) CountByField(model interface{}, field string) (int, error) {
 	tmpQuery := Q(q.Connection)
 	q.Clone(tmpQuery) // avoid meddling with original query
 

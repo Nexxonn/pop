@@ -12,17 +12,16 @@ import (
 // hasManyAssociation is the implementation for the has_many
 // association type in a model.
 type hasManyAssociation struct {
-	*associationSkippable
-	*associationComposite
-
 	tableName string
 	field     reflect.StructField
 	value     reflect.Value
 	ownerName string
-	ownerID   any
-	owner     any
+	ownerID   interface{}
+	owner     interface{}
 	fkID      string
 	orderBy   string
+	*associationSkipable
+	*associationComposite
 }
 
 func init() {
@@ -46,7 +45,7 @@ func hasManyAssociationBuilder(p associationParams) (Association, error) {
 		ownerID:   ownerID.Interface(),
 		fkID:      p.popTags.Find("fk_id").Value,
 		orderBy:   p.popTags.Find("order_by").Value,
-		associationSkippable: &associationSkippable{
+		associationSkipable: &associationSkipable{
 			skipped: skipped,
 		},
 		associationComposite: &associationComposite{innerAssociations: p.innerAssociations},
@@ -54,14 +53,14 @@ func hasManyAssociationBuilder(p associationParams) (Association, error) {
 }
 
 func (a *hasManyAssociation) Kind() reflect.Kind {
-	if a.field.Type.Kind() == reflect.Pointer {
+	if a.field.Type.Kind() == reflect.Ptr {
 		return a.field.Type.Elem().Kind()
 	}
 	return a.field.Type.Kind()
 }
 
-func (a *hasManyAssociation) Interface() any {
-	if a.value.Kind() == reflect.Pointer {
+func (a *hasManyAssociation) Interface() interface{} {
+	if a.value.Kind() == reflect.Ptr {
 		val := reflect.New(a.field.Type.Elem())
 		a.value.Set(val)
 		return a.value.Interface()
@@ -79,21 +78,21 @@ func (a *hasManyAssociation) Interface() any {
 
 // Constraint returns the content for a where clause, and the args
 // needed to execute it.
-func (a *hasManyAssociation) Constraint() (string, []any) {
+func (a *hasManyAssociation) Constraint() (string, []interface{}) {
 	tn := flect.Underscore(a.ownerName)
-	condition := tn + "_id = ?"
+	condition := fmt.Sprintf("%s_id = ?", tn)
 	if a.fkID != "" {
-		condition = a.fkID + " = ?"
+		condition = fmt.Sprintf("%s = ?", a.fkID)
 	}
-	return condition, []any{a.ownerID}
+	return condition, []interface{}{a.ownerID}
 }
 
 func (a *hasManyAssociation) OrderBy() string {
 	return a.orderBy
 }
 
-func (a *hasManyAssociation) AfterInterface() any {
-	if a.value.Kind() == reflect.Pointer {
+func (a *hasManyAssociation) AfterInterface() interface{} {
+	if a.value.Kind() == reflect.Ptr {
 		return a.value.Interface()
 	}
 	return a.value.Addr().Interface()
@@ -103,11 +102,11 @@ func (a *hasManyAssociation) AfterSetup() error {
 	ownerID := reflect.Indirect(reflect.ValueOf(a.owner)).FieldByName("ID").Interface()
 
 	v := a.value
-	if v.Kind() == reflect.Pointer {
+	if v.Kind() == reflect.Ptr {
 		v = v.Elem()
 	}
 
-	for i := range v.Len() {
+	for i := 0; i < v.Len(); i++ {
 		fval := v.Index(i).FieldByName(a.ownerName + "ID")
 		if fval.CanSet() {
 			if n := nulls.New(fval.Interface()); n != nil {
@@ -116,12 +115,7 @@ func (a *hasManyAssociation) AfterSetup() error {
 				fval.Set(reflect.ValueOf(ownerID))
 			}
 		} else {
-			return fmt.Errorf(
-				"could not set field '%s' in table '%s' to value '%s' for 'has_many' relation",
-				a.ownerName+"ID",
-				a.tableName,
-				ownerID,
-			)
+			return fmt.Errorf("could not set field '%s' in table '%s' to value '%s' for 'has_many' relation", a.ownerName+"ID", a.tableName, ownerID)
 		}
 	}
 	return nil
@@ -129,7 +123,7 @@ func (a *hasManyAssociation) AfterSetup() error {
 
 func (a *hasManyAssociation) AfterProcess() AssociationStatement {
 	v := a.value
-	if v.Kind() == reflect.Pointer {
+	if v.Kind() == reflect.Ptr {
 		v = v.Elem()
 	}
 
@@ -138,9 +132,9 @@ func (a *hasManyAssociation) AfterProcess() AssociationStatement {
 	ownerIDFieldName := "ID"
 	ownerID := reflect.Indirect(reflect.ValueOf(a.owner)).FieldByName(ownerIDFieldName).Interface()
 
-	var ids []any
+	var ids []interface{}
 
-	for i := range v.Len() {
+	for i := 0; i < v.Len(); i++ {
 		id := v.Index(i).FieldByName(belongingIDFieldName).Interface()
 		if !IsZeroOfUnderlyingType(id) {
 			ids = append(ids, id)
@@ -149,7 +143,7 @@ func (a *hasManyAssociation) AfterProcess() AssociationStatement {
 	if len(ids) == 0 {
 		return AssociationStatement{
 			Statement: "",
-			Args:      []any{},
+			Args:      []interface{}{},
 		}
 	}
 
@@ -165,7 +159,7 @@ func (a *hasManyAssociation) AfterProcess() AssociationStatement {
 	if err != nil {
 		return AssociationStatement{
 			Statement: "",
-			Args:      []any{},
+			Args:      []interface{}{},
 		}
 	}
 

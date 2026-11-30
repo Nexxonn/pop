@@ -2,13 +2,11 @@ package pop
 
 import (
 	"fmt"
+	stdlog "log"
 	"os"
 
 	"github.com/fatih/color"
-
-	stdlog "log"
-
-	"github.com/gobuffalo/pop/v6/logging"
+	"github.com/nexxonn/pop/v6/logging"
 )
 
 // Debug mode, to toggle verbose log traces
@@ -18,22 +16,22 @@ var Debug = false
 var Color = true
 
 // SetLogger overrides the default logger.
-func SetLogger(logger func(level logging.Level, s string, args ...any)) {
+func SetLogger(logger func(level logging.Level, s string, args ...interface{})) {
 	log = logger
 }
 
 // SetTxLogger overrides the default transaction logger.
-func SetTxLogger(logger func(level logging.Level, anon any, s string, args ...any)) {
+func SetTxLogger(logger func(level logging.Level, anon interface{}, s string, args ...interface{})) {
 	txlog = logger
 }
 
 var defaultStdLogger = stdlog.New(os.Stderr, "[POP] ", stdlog.LstdFlags)
 
-var log = func(lvl logging.Level, s string, args ...any) {
+var log = func(lvl logging.Level, s string, args ...interface{}) {
 	txlog(lvl, nil, s, args...)
 }
 
-var txlog = func(lvl logging.Level, anon any, s string, args ...any) {
+var txlog = func(lvl logging.Level, anon interface{}, s string, args ...interface{}) {
 	if !Debug && lvl <= logging.Debug {
 		return
 	}
@@ -92,13 +90,7 @@ var txlog = func(lvl logging.Level, anon any, s string, args ...any) {
 func printStats(s *store) string {
 	if db, ok := (*s).(*dB); ok {
 		s := db.Stats()
-		return fmt.Sprintf(
-			", maxconn: %d, openconn: %d, in-use: %d, idle: %d",
-			s.MaxOpenConnections,
-			s.OpenConnections,
-			s.InUse,
-			s.Idle,
-		)
+		return fmt.Sprintf(", maxconn: %d, openconn: %d, in-use: %d, idle: %d", s.MaxOpenConnections, s.OpenConnections, s.InUse, s.Idle)
 	}
 
 	return ""

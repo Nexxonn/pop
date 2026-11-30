@@ -55,7 +55,7 @@ func Test_ModelContext(t *testing.T) {
 			r := require.New(t)
 
 			expected := ContextTable{ID: prefix, Value: prefix}
-			c := PDB.WithContext(context.WithValue(t.Context(), "prefix", prefix))
+			c := PDB.WithContext(context.WithValue(context.Background(), "prefix", prefix))
 			r.NoError(c.Create(&expected))
 
 			var actual ContextTable
@@ -90,7 +90,7 @@ func Test_ModelContext(t *testing.T) {
 
 	t.Run("prefix=unknown", func(t *testing.T) {
 		r := require.New(t)
-		c := PDB.WithContext(context.WithValue(t.Context(), "prefix", "unknown"))
+		c := PDB.WithContext(context.WithValue(context.Background(), "prefix", "unknown"))
 		err := c.Create(&ContextTable{ID: "unknown"})
 		r.Error(err)
 
@@ -102,23 +102,17 @@ func Test_ModelContext(t *testing.T) {
 	t.Run("cache_busting", func(t *testing.T) {
 		r := require.New(t)
 
-		r.NoError(
-			PDB.WithContext(context.WithValue(t.Context(), "prefix", "a")).
-				Destroy(&ContextTable{ID: "expectedA"}),
-		)
-		r.NoError(
-			PDB.WithContext(context.WithValue(t.Context(), "prefix", "b")).
-				Destroy(&ContextTable{ID: "expectedB"}),
-		)
+		r.NoError(PDB.WithContext(context.WithValue(context.Background(), "prefix", "a")).Destroy(&ContextTable{ID: "expectedA"}))
+		r.NoError(PDB.WithContext(context.WithValue(context.Background(), "prefix", "b")).Destroy(&ContextTable{ID: "expectedB"}))
 
 		var expectedA, expectedB ContextTable
 		expectedA.ID = "expectedA"
 		expectedB.ID = "expectedB"
 
-		cA := PDB.WithContext(context.WithValue(t.Context(), "prefix", "a"))
+		cA := PDB.WithContext(context.WithValue(context.Background(), "prefix", "a"))
 		r.NoError(cA.Create(&expectedA))
 
-		cB := PDB.WithContext(context.WithValue(t.Context(), "prefix", "b"))
+		cB := PDB.WithContext(context.WithValue(context.Background(), "prefix", "b"))
 		r.NoError(cB.Create(&expectedB))
 
 		var actualA, actualB []ContextTable

@@ -1,39 +1,35 @@
 package pop
 
 import (
+	"bufio"
 	"bytes"
-	"cmp"
+	"context"
 	"database/sql"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 
 	"github.com/gobuffalo/fizz"
 	"github.com/gobuffalo/fizz/translators"
 	"github.com/gofrs/uuid"
-	"github.com/jmoiron/sqlx"
-
 	_ "github.com/jackc/pgx/v5/stdlib" // Import PostgreSQL driver
-
-	"github.com/gobuffalo/pop/v6/columns"
-	"github.com/gobuffalo/pop/v6/logging"
+	"github.com/jmoiron/sqlx"
+	"github.com/nexxonn/pop/v6/columns"
+	"github.com/nexxonn/pop/v6/internal/defaults"
+	"github.com/nexxonn/pop/v6/logging"
 )
 
-const (
-	nameCockroach = "cockroach"
-	portCockroach = "26257"
-)
+const nameCockroach = "cockroach"
+const portCockroach = "26257"
 
-const (
-	selectTablesQueryCockroach   = "select table_name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' and table_name <> ? and table_catalog = ?"
-	selectTablesQueryCockroachV1 = "select table_name from information_schema.tables where table_name <> ? and table_schema = ?"
-)
+const selectTablesQueryCockroach = "select table_name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' and table_name <> ? and table_catalog = ?"
+const selectTablesQueryCockroachV1 = "select table_name from information_schema.tables where table_name <> ? and table_schema = ?"
 
 func init() {
 	AvailableDialects = append(AvailableDialects, nameCockroach)
@@ -57,7 +53,6 @@ type cockroachInfo struct {
 
 type cockroach struct {
 	commonDialect
-
 	translateCache map[string]string
 	mu             sync.Mutex
 	info           cockroachInfo
@@ -86,19 +81,9 @@ func (p *cockroach) Create(c *Connection, model *Model, cols columns.Columns) er
 		w := cols.Writeable()
 		var query string
 		if len(w.Cols) > 0 {
-			query = fmt.Sprintf(
-				"INSERT INTO %s (%s) VALUES (%s) RETURNING %s",
-				p.Quote(model.TableName()),
-				w.QuotedString(p),
-				w.SymbolizedString(),
-				model.IDField(),
-			)
+			query = fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s) RETURNING %s", p.Quote(model.TableName()), w.QuotedString(p), w.SymbolizedString(), model.IDField())
 		} else {
-			query = fmt.Sprintf(
-				"INSERT INTO %s DEFAULT VALUES RETURNING %s",
-				p.Quote(model.TableName()),
-				model.IDField(),
-			)
+			query = fmt.Sprintf("INSERT INTO %s DEFAULT VALUES RETURNING %s", p.Quote(model.TableName()), model.IDField())
 		}
 		txlog(logging.SQL, c, query, model.Value)
 		rows, err := c.Store.NamedQueryContext(model.ctx, query, model.Value)
@@ -112,7 +97,7 @@ func (p *cockroach) Create(c *Connection, model *Model, cols columns.Columns) er
 			}
 			return fmt.Errorf("named insert: %w", sql.ErrNoRows)
 		}
-		var id any
+		var id interface{}
 		if err := rows.Scan(&id); err != nil {
 			return fmt.Errorf("named insert: scan: %w", err)
 		}
@@ -128,32 +113,14 @@ func (p *cockroach) Create(c *Connection, model *Model, cols columns.Columns) er
 			cols.Remove(model.IDField())
 			w := cols.Writeable()
 			if len(w.Cols) > 0 {
-				query = fmt.Sprintf(
-					"INSERT INTO %s (%s, %s) VALUES (gen_random_uuid(), %s) RETURNING %s",
-					p.Quote(model.TableName()),
-					model.IDField(),
-					w.QuotedString(p),
-					w.SymbolizedString(),
-					model.IDField(),
-				)
+				query = fmt.Sprintf("INSERT INTO %s (%s, %s) VALUES (gen_random_uuid(), %s) RETURNING %s", p.Quote(model.TableName()), model.IDField(), w.QuotedString(p), w.SymbolizedString(), model.IDField())
 			} else {
-				query = fmt.Sprintf(
-					"INSERT INTO %s (%s) VALUES (gen_random_uuid()) RETURNING %s",
-					p.Quote(model.TableName()),
-					model.IDField(),
-					model.IDField(),
-				)
+				query = fmt.Sprintf("INSERT INTO %s (%s) VALUES (gen_random_uuid()) RETURNING %s", p.Quote(model.TableName()), model.IDField(), model.IDField())
 			}
 		} else {
 			w := cols.Writeable()
 			w.Add(model.IDField())
-			query = fmt.Sprintf(
-				"INSERT INTO %s (%s) VALUES (%s) RETURNING %s",
-				p.Quote(model.TableName()),
-				w.QuotedString(p),
-				w.SymbolizedString(),
-				model.IDField(),
-			)
+			query = fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s) RETURNING %s", p.Quote(model.TableName()), w.QuotedString(p), w.SymbolizedString(), model.IDField())
 		}
 		txlog(logging.SQL, c, query, model.Value)
 		rows, err := c.Store.NamedQueryContext(model.ctx, query, model.Value)
@@ -189,9 +156,7 @@ func (p *cockroach) UpdateQuery(c *Connection, model *Model, cols columns.Column
 }
 
 func (p *cockroach) Destroy(c *Connection, model *Model) error {
-	stmt := p.TranslateSQL(
-		fmt.Sprintf("DELETE FROM %s AS %s WHERE %s", p.Quote(model.TableName()), model.Alias(), model.WhereID()),
-	)
+	stmt := p.TranslateSQL(fmt.Sprintf("DELETE FROM %s AS %s WHERE %s", p.Quote(model.TableName()), model.Alias(), model.WhereID()))
 	_, err := genericExec(c, stmt, model.ID())
 	return err
 }
@@ -212,12 +177,12 @@ func (p *cockroach) CreateDB() error {
 	// createdb -h db -p 5432 -U cockroach enterprise_development
 	deets := p.ConnectionDetails
 
-	db, err := openPotentiallyInstrumentedConnection(p, p.urlWithoutDb())
+	db, _, err := openPotentiallyInstrumentedConnection(context.Background(), p, p.urlWithoutDB())
 	if err != nil {
 		return fmt.Errorf("error creating Cockroach database %s: %w", deets.Database, err)
 	}
 	defer db.Close()
-	query := "CREATE DATABASE " + p.Quote(deets.Database)
+	query := fmt.Sprintf("CREATE DATABASE %s", p.Quote(deets.Database))
 	log(logging.SQL, query)
 
 	_, err = db.Exec(query)
@@ -232,7 +197,7 @@ func (p *cockroach) CreateDB() error {
 func (p *cockroach) DropDB() error {
 	deets := p.ConnectionDetails
 
-	db, err := openPotentiallyInstrumentedConnection(p, p.urlWithoutDb())
+	db, _, err := openPotentiallyInstrumentedConnection(context.Background(), p, p.urlWithoutDB())
 	if err != nil {
 		return fmt.Errorf("error dropping Cockroach database %s: %w", deets.Database, err)
 	}
@@ -250,18 +215,31 @@ func (p *cockroach) DropDB() error {
 }
 
 func (p *cockroach) URL() string {
-	c := p.ConnectionDetails
-	if c.URL != "" {
-		return c.URL
+	if p.ConnectionDetails.URL != "" {
+		return p.ConnectionDetails.URL
 	}
-	s := "postgres://%s:%s@%s:%s/%s?%s"
-	return fmt.Sprintf(s, c.User, url.QueryEscape(c.Password), c.Host, c.Port, c.Database, c.OptionsString(""))
+	return p.url().String()
 }
 
-func (p *cockroach) urlWithoutDb() string {
+func (p *cockroach) url() *url.URL {
 	c := p.ConnectionDetails
-	s := "postgres://%s:%s@%s:%s/?%s"
-	return fmt.Sprintf(s, c.User, url.QueryEscape(c.Password), c.Host, c.Port, c.OptionsString(""))
+	q := url.Values{}
+	for k, v := range c.Options {
+		q.Set(k, v)
+	}
+	return &url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(c.User, c.Password),
+		Host:     net.JoinHostPort(c.Host, c.Port),
+		Path:     "/" + c.Database,
+		RawQuery: q.Encode(),
+	}
+}
+
+func (p *cockroach) urlWithoutDB() string {
+	u := p.url()
+	u.Path = "/"
+	return u.String()
 }
 
 func (p *cockroach) MigrationURL() string {
@@ -286,20 +264,10 @@ func (p *cockroach) FizzTranslator() fizz.Translator {
 }
 
 func (p *cockroach) DumpSchema(w io.Writer) error {
-	cmd := exec.Command(
-		"cockroach",
-		"sql",
-		"-e",
-		"SHOW CREATE ALL TABLES",
-		"-d",
-		p.Details().Database,
-		"--format",
-		"raw",
-	)
+	cmd := exec.Command("cockroach", "sql", "--url", p.URL(), "-e", "SHOW CREATE ALL TABLES", "--format", "raw")
 
 	c := p.ConnectionDetails
-	if cmp.Or(c.option("sslmode"), "disable") == "disable" ||
-		strings.Contains(c.RawOptions, "sslmode=disable") {
+	if defaults.String(c.option("sslmode"), "disable") == "disable" || strings.Contains(c.RawOptions, "sslmode=disable") {
 		cmd.Args = append(cmd.Args, "--insecure")
 	}
 	return cockroachDumpSchema(p.Details(), cmd, w)
@@ -318,15 +286,24 @@ func cockroachDumpSchema(deets *ConnectionDetails, cmd *exec.Cmd, w io.Writer) e
 		return err
 	}
 
-	// --format raw returns comments prefixed with # which is invalid, so we make it a valid SQL comment.
-	result := regexp.MustCompile("(?m)^#").ReplaceAll(bb.Bytes(), []byte("-- #"))
-
-	if _, err := w.Write(result); err != nil {
+	var written int
+	s := bufio.NewScanner(&bb)
+	for s.Scan() {
+		// --format raw returns lots of useless comments starting with #
+		if bytes.HasPrefix(s.Bytes(), []byte{'#'}) {
+			continue
+		}
+		if n, err := fmt.Fprintln(w, s.Text()); err != nil {
+			return err
+		} else {
+			written += n
+		}
+	}
+	if err := s.Err(); err != nil {
 		return err
 	}
 
-	x := bytes.TrimSpace(result)
-	if len(x) == 0 {
+	if written == 0 {
 		return fmt.Errorf("unable to dump schema for %s", deets.Database)
 	}
 
@@ -360,7 +337,7 @@ func (p *cockroach) TruncateAll(tx *Connection) error {
 		//! work around for current limitation of DDL and DML at the same transaction.
 		//  it should be fixed when cockroach support it or with other approach.
 		//  https://www.cockroachlabs.com/docs/stable/known-limitations.html#schema-changes-within-transactions
-		if err := tx.RawQuery("delete from " + p.Quote(t.TableName)).Exec(); err != nil {
+		if err := tx.RawQuery(fmt.Sprintf("delete from %s", p.Quote(t.TableName))).Exec(); err != nil {
 			return err
 		}
 	}
@@ -396,9 +373,11 @@ func newCockroach(deets *ConnectionDetails) (dialect, error) {
 }
 
 func finalizerCockroach(cd *ConnectionDetails) {
-	appName := filepath.Base(os.Args[0])
-	cd.setOptionWithDefault("application_name", cd.option("application_name"), appName)
-	cd.Port = cmp.Or(cd.Port, portCockroach)
+	if cd.URL == "" {
+		appName := filepath.Base(os.Args[0])
+		cd.setOptionWithDefault("application_name", cd.option("application_name"), appName)
+	}
+	cd.Port = defaults.String(cd.Port, portCockroach)
 	if cd.URL != "" {
 		cd.URL = "postgres://" + trimCockroachPrefix(cd.URL)
 	}
@@ -413,7 +392,7 @@ func trimCockroachPrefix(u string) string {
 }
 
 func (p *cockroach) tablesQuery() string {
-	// See https://www.cockroachlabs.com/docs/stable/information-schema.html for more info about schema changes
+	// See https://www.cockroachlabs.com/docs/stable/information-schema.html for more info about information schema changes
 	tableQuery := selectTablesQueryCockroach
 	if strings.HasPrefix(p.info.version, "v1.") {
 		tableQuery = selectTablesQueryCockroachV1

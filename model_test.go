@@ -6,17 +6,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nexxonn/pop/v6/testdata/models/a"
+	"github.com/nexxonn/pop/v6/testdata/models/ac"
+	"github.com/nexxonn/pop/v6/testdata/models/b"
+	"github.com/nexxonn/pop/v6/testdata/models/bc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/gobuffalo/pop/v6/testdata/models/a"
-	"github.com/gobuffalo/pop/v6/testdata/models/ac"
-	"github.com/gobuffalo/pop/v6/testdata/models/b"
-	"github.com/gobuffalo/pop/v6/testdata/models/bc"
 )
 
 func Test_Model_TableName(t *testing.T) {
-	for k, v := range []any{
+	for k, v := range []interface{}{
 		User{},
 		&User{},
 
@@ -60,7 +59,7 @@ func Test_TableNameCache(t *testing.T) {
 
 // A failing test case for #477
 func Test_TableNameContextCache(t *testing.T) {
-	ctx := context.WithValue(t.Context(), "name", "context_table")
+	ctx := context.WithValue(context.Background(), "name", "context_table")
 
 	r := assert.New(t)
 	r.Equal("context_table_useras", (&Model{Value: ac.User{}, ctx: ctx}).TableName())
@@ -72,7 +71,7 @@ func Test_TableNameContextCache(t *testing.T) {
 func Test_TableName(t *testing.T) {
 	r := require.New(t)
 
-	cases := []any{
+	cases := []interface{}{
 		tn{},
 		&tn{},
 		[]tn{},
@@ -90,9 +89,9 @@ func Test_TableNameContext(t *testing.T) {
 	r := require.New(t)
 
 	tn := "context_table_names"
-	ctx := context.WithValue(t.Context(), "name", tn)
+	ctx := context.WithValue(context.Background(), "name", tn)
 
-	cases := []any{
+	cases := []interface{}{
 		tnc{},
 		[]tnc{},
 	}
@@ -117,7 +116,7 @@ type UnixTimestamp struct {
 func Test_Touch_Time_Timestamp(t *testing.T) {
 	r := require.New(t)
 
-	m := NewModel(&TimeTimestamp{}, t.Context())
+	m := NewModel(&TimeTimestamp{}, context.Background())
 
 	// Override time.Now()
 	t0, _ := time.Parse(time.RFC3339, "2019-07-14T00:00:00Z")
@@ -137,7 +136,7 @@ func Test_Touch_Time_Timestamp_With_Existing_Value(t *testing.T) {
 
 	createdAt := nowFunc().Add(-36 * time.Hour)
 
-	m := NewModel(&TimeTimestamp{CreatedAt: createdAt}, t.Context())
+	m := NewModel(&TimeTimestamp{CreatedAt: createdAt}, context.Background())
 	m.setCreatedAt(t0)
 	m.setUpdatedAt(t0)
 
@@ -149,7 +148,8 @@ func Test_Touch_Time_Timestamp_With_Existing_Value(t *testing.T) {
 func Test_Touch_Unix_Timestamp(t *testing.T) {
 	r := require.New(t)
 
-	m := NewModel(&UnixTimestamp{}, t.Context())
+	m := NewModel(&UnixTimestamp{}, context.Background())
+
 	// Override time.Now()
 	t0, _ := time.Parse(time.RFC3339, "2019-07-14T00:00:00Z")
 
@@ -168,7 +168,7 @@ func Test_Touch_Unix_Timestamp_With_Existing_Value(t *testing.T) {
 
 	createdAt := int(time.Now().Add(-36 * time.Hour).Unix())
 
-	m := NewModel(&UnixTimestamp{CreatedAt: createdAt}, t.Context())
+	m := NewModel(&UnixTimestamp{CreatedAt: createdAt}, context.Background())
 	m.setCreatedAt(t0)
 	m.setUpdatedAt(t0)
 

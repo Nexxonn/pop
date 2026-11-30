@@ -7,11 +7,10 @@ import (
 	"github.com/gobuffalo/attrs"
 	"github.com/gobuffalo/genny/v2"
 	"github.com/gobuffalo/logger"
+	"github.com/nexxonn/pop/v6"
+	"github.com/nexxonn/pop/v6/genny/fizz/cempty"
+	"github.com/nexxonn/pop/v6/genny/fizz/ctable"
 	"github.com/spf13/cobra"
-
-	"github.com/gobuffalo/pop/v6"
-	"github.com/gobuffalo/pop/v6/genny/fizz/cempty"
-	"github.com/gobuffalo/pop/v6/genny/fizz/ctable"
 )
 
 // SQLCmd generates a SQL migration
@@ -62,29 +61,31 @@ var SQLCmd = &cobra.Command{
 			return errors.New("invalid fizz translator")
 		}
 
-		var g *genny.Generator
 		if len(atts) == 0 {
-			g, err = cempty.New(&cempty.Options{
+			g, err := cempty.New(&cempty.Options{
 				Name:       name,
 				Path:       path,
 				Type:       "sql",
 				Translator: translator,
 			})
+			if err != nil {
+				return err
+			}
+			run.With(g)
 		} else {
-			g, err = ctable.New(&ctable.Options{
+			g, err := ctable.New(&ctable.Options{
 				TableName:  name,
 				Path:       path,
 				Type:       "sql",
 				Attrs:      atts,
 				Translator: t,
 			})
+			if err != nil {
+				return err
+			}
+			run.With(g)
 		}
-		if err != nil {
-			return err
-		}
-		if err := run.With(g); err != nil {
-			return err
-		}
+
 		return run.Run()
 	},
 }

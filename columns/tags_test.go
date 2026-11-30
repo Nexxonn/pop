@@ -4,15 +4,14 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/nexxonn/pop/v6/columns"
 	"github.com/stretchr/testify/require"
-
-	"github.com/gobuffalo/pop/v6/columns"
 )
 
 func Test_Tags_TagsFor(t *testing.T) {
 	r := require.New(t)
 
-	typ := reflect.TypeFor[foo]()
+	typ := reflect.TypeOf(foo{})
 	f, _ := typ.FieldByName("FirstName")
 	tags := columns.TagsFor(f)
 
